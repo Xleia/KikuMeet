@@ -1,13 +1,48 @@
 # Asakai v0.1.0 实际构建及测试记录
 
-日期：2026-12-25。原始日志见 [Logs/local-checks.txt](Logs/local-checks.txt)。工作区开始时 `/mnt/data` 无现有工程，新建独立 `Asakai` 目录，未覆盖其他工作；没有创建远程仓库、访问私人账号、推送或调用 GitHub Actions。
+## 2026-12-25 · GitHub Actions
 
-## 本次实际环境
+以下两次成功构建共用 Bundle ID `com.asakai.practice`、版本 `0.1.0`、部署目标 iOS 26.0。下载时认准该次运行里的 **Asakai-unsigned**。工作流保留产物 7 天，以下记录保留提交号和解压后 IPA 的 SHA-256。
+
+### [第 4 次运行](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456) · 构建号 2 · `3c06965`
+
+**建议用此版本开始真机验收。** 从 [Asakai-unsigned](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832264382) 下载外层 ZIP，解压一次，用 SideStore 导入其中的 `Asakai.ipa`。重签后在首页核对 `v0.1.0 (2)`。
+
+| 检查项 | 结果 |
+|---|---|
+| 构建来源 | `codex/ios-concurrency-validation` 分支，Xcode 26.6 (17F113)，iOS 26.5 SDK |
+| [模拟器任务](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/job/159961670170) | 通过。SwiftPM 13 项、iPhone 17 Pro Max 模拟器 17 项，均为 0 失败。两者共用 13 项核心测试 |
+| [真机打包任务](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/job/159967526827) | 通过。Release 包含一个 Asakai.app，arm64、iOS device、最低 iOS 26.0，无代码签名及描述文件 |
+| Windows 复检 | 三份 ZIP 的 SHA-256 均与 GitHub 一致。内层 IPA 为 259,486 字节，匹配 `Asakai.ipa.sha256`。CRC、可执行权限、Info.plist、Mach-O 及两份校验报告的内容均通过核对 |
+| IPA SHA-256（重签前） | `6e34ec9681699824524d6a76dcf19b92b2f4e973f4408a49c52b260cf85de4ba` |
+
+本次新增 [4 项 iOS 测试](../Tests/DevicePipelineTests.swift)。用合成 PCM 检查双声道电平、静音下限和 48 kHz → 16 kHz 连续转换。用模拟资源状态检查关闭后旧结果不会覆盖重试结果，以及准备失败后可以重试。测试不调用真实麦克风或下载语言资源。
+
+第 3 次运行报告的 Swift 并发警告在本次 [模拟器日志](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832674537) 和 [Release 日志](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832752679) 中均未再出现。项目仍启用完整并发诊断，使用 Swift 5 语言模式。Xcode 仍提示模拟器有多个匹配架构、无 AppIntents 依赖而跳过元数据提取。模拟器还记录了启动性能事件发送失败，用例均执行完毕。
+
+### [第 3 次运行](https://github.com/Xleia/Meet_Assistant/actions/runs/51739405474) · 构建号 1 · `2525e52`
+
+- Xcode 26.6、iOS 26.5 SDK。[模拟器任务](https://github.com/Xleia/Meet_Assistant/actions/runs/51739405474/job/159946563235)通过。SwiftPM 和 iPhone 17 Pro Max 模拟器各执行 13 项核心测试，均为 0 失败。
+- [真机打包任务](https://github.com/Xleia/Meet_Assistant/actions/runs/51739405474/job/159953347218)通过。[未签名包](https://github.com/Xleia/Meet_Assistant/actions/runs/51739405474/artifacts/17830684792)内的 IPA 为 261,167 字节。Windows 复核了三个产物 ZIP 的 GitHub 摘要、IPA 校验文件与 `Scripts/validate_ipa.py` 的结果。仅含一个 Asakai.app，arm64、iOS device、无代码签名，Info.plist 与 CRC 检查通过。
+- IPA SHA-256 为 `3630f95b5e868f63cc699914bf0d13e2ef3bfcb8b7fc4ce4bb9ed714a8f0d14e`。
+- 编译日志报告了并发警告。翻译任务的取消回调与主线程共享了 `TranslationSession`，语言准备也跨隔离域传递该对象。音频转换输入回调捕获了可变的 `consumed` 和 `AVAudioPCMBuffer`。这些警告影响后续迁移到 Swift 6 语言模式。
+
+## 真机验收
+
+完成打包只证明工程能生成 iPhoneOS 可执行文件。重签、安装、设备端资源、离线翻译、音源及 30 分钟稳定性均待按 [D01–D15](DEVICE_CHECKLIST.md) 验证。
+
+---
+
+## 初始 Linux 检查（历史记录）
+
+2026-12-25 创建工程时的原始日志见 [Logs/local-checks.txt](Logs/local-checks.txt)。以下范围仅限该次 Linux 检查，后续 iOS 构建结果见上方。
+
+### 初始环境
 
 - Linux x86_64；Swift 6.2.1；Python 3.13.5；Git 2.47.3。
-- `xcodebuild` 不存在；没有 iPhoneOS/Simulator SDK、macOS、连接的 iPhone 或 USB 音频硬件。不能运行 Xcode 或验证实际安装。在线资料确认 macOS 26 runner 的 Xcode 26.6 / iOS 26.5 SDK，但尚未在该 runner 编译。
+- 当时的 Linux 环境没有 Xcode、iPhoneOS 或模拟器 SDK，也未连接 iPhone 或 USB 音频硬件。该环境只检查了核心逻辑和工程结构。
 
-## 已运行通过
+### 本地检查结果
 
 | 命令 | 实际结果 | 范围 |
 |---|---|---|
@@ -42,18 +77,6 @@
 
 通过：合法 arm64 iOS Mach-O 头，拒绝 arm64 模拟器 platform 7、x86、已有签名、旧最低版本、截断 load command。未构造或交付虚假可安装 IPA。真正 ZIP、plist、可执行文件及签名检查由 `Scripts/build_device.sh` 和 `validate_ipa.py` 在真机 Release job 执行。
 
-## 未运行 / 阻塞
-
-| 项目 | 状态 |
-|---|---|
-| Xcode `-list`、iOS SDK 符号 typecheck、编译链接、concurrency warnings | 未运行（无 Apple SDK）；第一次 Actions 可能需要根据实际报错修正 |
-| iOS Simulator XCTest | 未运行 |
-| iPhoneOS arm64 Release、真实 Mach-O 验证、IPA 构建 | 未运行，**未提供 IPA** |
-| SideStore 实际重签及安装、资源下载、音频格式转换 | 未运行 |
-| 真机权限、三次启停、来电、后台、断网三句、外接拔线、30 分钟 | 未运行，见真机验收清单 |
-
-## 交付决定与下一步
+### 初始设计决定
 
 默认 Bundle ID `com.asakai.practice`（可改，之后保持稳定）；iOS 26.0 部署、Xcode 26.6 固定，Swift 5 language mode + complete concurrency 警告（Swift 6 编译器）。用项目内 Python 生成器代替第三方工程生成工具。Foundation Models 受限生成 ID 并回退固定句库，不能随意生成事实。每个 Speech final phrase 作为稳定单元，部分重叠歧义保守处理，启发式句型分类与音频实时性能仍需实测。详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
-
-先按 README 创建私有仓库并核实预算，再手动运行 Actions；两 job 真正通过且 IPA 校验成功后才重签安装。首次失败时以原始 Xcode error/SDK 为依据继续开发；不要把 Linux 通过记录当成 iOS 通过记录。安装后按 D01–D15 真机验收。

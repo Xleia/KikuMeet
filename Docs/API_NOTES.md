@@ -1,6 +1,6 @@
 # 官方资料核对（2026-12-25）
 
-此表是 Apple 在线官方文档及 GitHub 公布镜像的核对记录，不是本地 iOS SDK 编译结果。本环境没有 Xcode 或 Apple SDK，不能读取 Xcode 26.6 的实际 swiftinterface、typecheck、链接或确认运行时行为。第一次 CI 必须补足这个验证。使用文档明确列为 iOS 26.0 起可用的接口；不依赖 iOS 27 新 API。Xcode 26.6 runner 的 SDK 列为 iOS 26.5；部署目标 26.0。
+此表记录选用 API 的依据。Xcode 26.6 使用 iOS 26.5 SDK 编译了 iOS 26.0 部署目标的模拟器和真机版本。各次运行的测试范围与警告见 [构建记录](BUILD_RECORD.md)。语言支持、下载、权限和音频硬件行为以真机实测为准。
 
 | 主题 | 核对符号/行为 | 官方链接 |
 |---|---|---|
@@ -13,13 +13,15 @@
 | Analyzer | `SpeechAnalyzer` 是 actor；`bestAvailableAudioFormat(compatibleWith:) async`，`prepareToAnalyze(in:) async throws`，`start(inputSequence:) async throws` 返回后自主分析，`cancelAndFinishNow() async` 立即停止；输入格式须兼容，系统不负责转换。 | https://developer.apple.com/documentation/speech/speechanalyzer ; https://developer.apple.com/documentation/speech/analyzerinput |
 | Speech 结果 | `SpeechTranscriber.Result` 是带时间范围的 phrase/passage；`range: CMTimeRange`、`text: AttributedString`、`isFinal`；volatile 结果会多次更新，空 volatile 可撤销旧临时结果。 | https://developer.apple.com/documentation/speech/speechtranscriber/result |
 | 翻译资源 | `LanguageAvailability.status(from:to:) async`；`.installed/.supported/.unsupported`，`Locale.Language(identifier: "ja")` / `"zh-Hans"`；`.translationTask(source:target:action:)` 获得允许请求下载的 session，`prepareTranslation()` 只准备资源。 | https://developer.apple.com/documentation/translation/languageavailability/status ; https://developer.apple.com/documentation/translation/translationsession/canrequestdownloads |
-| 设备端翻译 | `TranslationSession(installedSource:target:)` iOS 26.0 起可用（初始化器不 throws；若语言缺失，调用 translate 会抛错）。`translate(_:) async throws`、`Response.targetText`、`cancel()`。不在后台依赖 SwiftUI session 的生命周期；每条稳定文本用独立的已安装 session。 | https://developer.apple.com/documentation/translation/translationsession/init(installedsource:target:) ; https://developer.apple.com/documentation/translation/translationsession |
+| 设备端翻译 | `TranslationSession(installedSource:target:)` iOS 26.0 起可用（初始化器不 throws；若语言缺失，调用 translate 会抛错）。每条稳定文本使用独立 session，只返回 `Response.targetText`。 | https://developer.apple.com/documentation/translation/translationsession/init(installedsource:target:) ; https://developer.apple.com/documentation/translation/translationsession |
 | 生成 | `SystemLanguageModel.default`、`.availability`、`.supportsLocale(Locale(identifier: "ja-JP"))`；`.deviceNotEligible/.appleIntelligenceNotEnabled/.modelNotReady`；`LanguageModelSession(instructions:)`、`respond(to:) async throws`、`.content`。只选择固定语句，模型自由输出不直接展示。 | https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel ; https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/supportslocale(_:) ; https://developer.apple.com/documentation/foundationmodels/generating-content-and-performing-tasks-with-foundation-models |
 | macOS runner | `macos-26` 标准 arm64，2026-02-26 GA；镜像 20261215.0569.1，Xcode 26.6 (17F113)，路径 `/Applications/Xcode_26.6.app`，iOS SDK 26.5，已装 26.2/26.4/26.5 simulator。 | https://blog.github.com/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/ ; https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md |
 | Workflow | `workflow_dispatch` 仅手动，官方 checkout/upload-artifact v7；`contents: read`。 | https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax ; https://github.com/actions/checkout ; https://github.com/actions/upload-artifact |
 
 ## 并发与隐私决定
 
-- App 状态由 MainActor 更新；SpeechAnalyzer 是 actor，经 async 调用；识别结果异步序列。Audio tap 使用非隔离闭包，先复制系统拥有的缓冲区，再交给有界异步队列及单一工作任务。`@unchecked Sendable` 的 OwnedBuffer/ConversionTarget 是显式所有权边界，不能在多个线程共享写；门控锁保护 gate。转换回调在独立串行 worker 中同步使用。翻译及生成任务经 token 核验后才更新 UI。选用 Swift 5 language mode（Xcode 26.x 的 Swift 6 编译器），开启 complete concurrency 诊断；在真实 SDK 下仍须审计所有编译警告并逐步迁移 Swift 6 mode。
+- App 状态由 MainActor 更新。SpeechAnalyzer 通过异步序列返回结果。音频 tap 先复制系统缓冲区，再交给有界异步队列和单一工作任务。`@unchecked Sendable` 的 OwnedBuffer/ConversionTarget 是显式所有权边界，不能在多个线程共享写。转换回调用 [OSAllocatedUnfairLock](https://developer.apple.com/documentation/os/osallocatedunfairlock) 保护本次尚未取用的缓冲区，取走后再次请求返回 `.noDataNow`。
+- [translationTask](https://developer.apple.com/documentation/swiftui/view/translationtask(source:target:action:)) 提供的 session 仅在该任务内使用，关闭弹窗时废弃准备请求的 ID。调用 [prepareTranslation](https://developer.apple.com/documentation/translation/translationsession/preparetranslation()) 后重新检查资源状态，避免把正在下载误判为已安装。
+- 实时翻译的 `TranslationSession` 仅由对应的异步请求使用。停止时取消 Swift 任务并废弃回填令牌，不从另一任务调用同一个 session 的 `cancel()`。系统内部工作可能继续，旧结果不能更新页面。项目保留 Swift 5 语言模式和完整并发诊断。
 - Apple 官方说明 TranslationSession 翻译在设备端处理；系统可能收集 API 性能/使用元数据（包括 bundle ID、语言对，但不含原始或译文内容）。模型安装可能联网并由系统管理。应用代码没有网络请求，没有云端降级。不能保证 OS 的所有网络活动为零。
 - 不用系统旧 SFSpeechRecognizer、私有 API、Teams 登录、Private Cloud Compute 模型、自动发言或文本上传。只处理明确获准音源。

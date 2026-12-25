@@ -1,6 +1,8 @@
 # Asakai 日语朝会助手 · v0.1.0
 
-**交付性质：可继续开发的 iOS 26+ SwiftUI 源码工程（未经过 Xcode 编译、未真机验证）。**
+**iOS 26+ SwiftUI 工程。已通过 Xcode 模拟器测试和 iPhoneOS Release 打包，重签安装与真机功能待验收。**
+
+**真机验收用 v0.1.0 (2)**，对应提交 `3c06965`。从 [第 4 次构建](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456) 下载 [Asakai-unsigned](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832264382)，只解压外层 ZIP，按 [第 5 节](#5-在-iphone-文件-app-中找到-ipa并用-sidestore-重签) 用 SideStore 重签。启动后先按 [真机验收清单](Docs/DEVICE_CHECKLIST.md) 做 D01–D04。产物保留 7 天。
 
 面向 iPhone 15 Pro Max、Windows 11 和 VS Code。首版仅处理自己朗读、播放的日语练习或已经明确获准的音源。没有 Teams 客户端集成、没有客户电脑安装步骤、没有云端 AI、API Key 或服务器。请遵守组织安全政策及会议参与者的授权；客户会议内容不得默认视为已获准。
 
@@ -8,15 +10,15 @@
 
 | 项目 | 状态 |
 |---|---|
-| SwiftUI 首页、模拟问答、横竖屏布局、诊断页 | 源码已实现，待 Xcode 和真机验证 |
-| 音源测试、日语语音识别、简中翻译、固定句库及设备模型选句 | 源码已实现，待 Xcode 和真机验证 |
-| iOS App target + XCTest target + 共享 Scheme | 已生成并通过 plist 语法检查，未由 Xcode 打开 |
-| GitHub Actions 手动构建、真机 arm64 IPA 校验 | 配置和脚本已实现，本次没有运行 Actions |
-| Swift 核心单元测试 | Linux Swift 6.2.1：13 项通过 |
-| Mach-O 校验模拟测试 | Python：6 项通过 |
-| iOS 模拟器、IPA、SideStore 安装、真实语言资源 | 未运行，不能宣称成功 |
+| SwiftUI 界面、音源测试、识别、翻译与选句 | 通过 Xcode 编译，实际效果待真机验证 |
+| iOS App target、XCTest target、共享 Scheme | Xcode 26.6 在 iOS 26.5 模拟器运行测试 |
+| Swift 核心单元测试 | Linux、macOS 和 iOS 模拟器各通过 13 项 |
+| iOS 专用测试 | 模拟器另通过 4 项，共 17 项，覆盖双声道电平、连续降采样、资源准备关闭和失败后重试 |
+| iPhoneOS arm64 Release | 已生成未签名 IPA，已校验 SHA-256、平台、包结构和签名状态 |
+| Mach-O 校验模拟测试 | Python 6 项通过 |
+| SideStore 安装、离线语言资源、麦克风和 USB 输入 | 待真机验收 |
 
-详见 [构建与测试记录](Docs/BUILD_RECORD.md)、[官方 API 核对](Docs/API_NOTES.md)、[设计及限制](Docs/ARCHITECTURE.md) 和 [真机验收表](Docs/DEVICE_CHECKLIST.md)。日志在 `Docs/Logs/`。本 ZIP 是源码，不是安装包。
+详见 [构建与测试记录](Docs/BUILD_RECORD.md)、[官方 API 核对](Docs/API_NOTES.md)、[设计及限制](Docs/ARCHITECTURE.md) 和 [真机验收表](Docs/DEVICE_CHECKLIST.md)。`Docs/Logs/` 保存初始 Linux 检查记录，Xcode 日志与 IPA 由 GitHub Actions 单独提供。
 
 ## 2. Windows 第一次准备
 
@@ -25,7 +27,7 @@
 3. iPhone：设置 → 通用 → 关于本机，确认 iOS 版本至少 26.0。低于 26 无法安装本工程产出的 App；不要只改部署版本绕过。Apple Intelligence 是否已启用、是否支持日语、翻译资源是否装好，由 App 实际检查。Apple Intelligence 非字幕/固定句库的必要条件。
 4. 在 [GitHub 新建仓库](https://github.com/new) 前，先确认个人账号及预算。[Actions 计费说明](https://docs.github.com/en/billing/concepts/product-billing/github-actions) 列出了当前 GitHub Free 私有仓库每月 2,000 包含分钟及 500 MB 包含产物存储（不代表 2,000 实际 macOS 分钟；不同 runner 消耗/费率不同，政策可能改变）。在 GitHub Settings → Billing and licensing/usage 和 Budgets 中检查余额、存储、macOS 计费及超额支出限制；如无法确认不收费，先不要运行。不要选 xlarge/large runner。
 
-本次交付未创建仓库、未推送、未启动云端构建，也未访问你的私人账户。以下步骤由你自己操作。
+首次从源码 ZIP 搭建独立仓库时才需要第 3 节。已经从 GitHub 克隆的工作区可跳过。
 
 ## 3. 创建私有仓库并上传源码
 
@@ -50,7 +52,7 @@ Git 首次提交若提示身份未设置，使用自己的 GitHub 提交昵称�
 ## 4. 手动运行 Actions（无需 Mac）
 
 1. 打开自己仓库的 **Actions** 标签页。如果仓库禁用工作流，由自己在 Settings → Actions → General 检查并启用 GitHub 官方 actions。
-2. 选择 **Asakai iOS build (unsigned)**，点击 **Run workflow**，选择默认分支 main，输入固定 `bundle_id`，确认再点 Run workflow。该工作流只接受 `workflow_dispatch`，push 不会自动计费构建。
+2. 选择 **Asakai iOS build (unsigned)**，点击 **Run workflow**，选择待验证的分支，输入固定 `bundle_id`，确认再点 Run workflow。该工作流只接受 `workflow_dispatch`，push 不会自动计费构建。
 3. 第一阶段 `simulator-tests`：在标准 `macos-26` arm64 runner 上明确选择 Xcode 26.6，打印 Xcode、Swift、SDK 版本，检查工程，运行 SwiftPM 测试，再用 `xcodebuild test` 测试 iOS 26 iPhone 17 Pro Max 模拟器。选择已安装的最高 26.x 运行时；不静默用其他 Xcode 大版本。
 4. 第一阶段成功才启动第二阶段 `device-release`：`xcodebuild -sdk iphoneos -destination 'generic/platform=iOS' -configuration Release ARCHS=arm64 CODE_SIGNING_ALLOWED=NO`。输出真实 `Release-iphoneos/Asakai.app`。脚本检验 arm64、Mach-O 的 iOS device platform（不是 iOS Simulator）、Info.plist、签名状态，再生成 `Payload/Asakai.app` ZIP 结构的未签名 `Asakai.ipa`。不存在模拟器包改名的路径。
 5. 两个阶段都绿灯后，在该运行详情页面底部 **Artifacts** 下载 `Asakai-unsigned`（GitHub 下载通常外层 ZIP）。另存 `Asakai-simulator-test-record` 和 `Asakai-device-build-record` 用于开发。若失败，展开失败 step，保存第一条 `error:` 及附近日志；第二阶段被跳过时不会有 IPA。请勿忽略错误或将别的包改名。
@@ -59,17 +61,22 @@ Git 首次提交若提示身份未设置，使用自己的 GitHub 提交昵称�
 
 ### 下载、解压和 SHA-256 核对
 
-在 Windows 下载目录打开 PowerShell：
+在 Windows 下载目录打开 PowerShell。如果浏览器在文件名后加了 `(1)` 等序号，把下方 ZIP 文件名换成本次下载的实际名称。
 
 ```powershell
-Expand-Archive -LiteralPath .\Asakai-unsigned.zip -DestinationPath .\Asakai-unsigned
-Set-Location .\Asakai-unsigned
+# 每次使用独立目录，避免混入先前解压的文件
+$dest = "Asakai-unsigned-$(Get-Date -Format yyyyMMdd-HHmmss)"
+Expand-Archive -LiteralPath .\Asakai-unsigned.zip -DestinationPath $dest
+Set-Location -LiteralPath $dest
 Get-ChildItem -Recurse
-Get-FileHash -Algorithm SHA256 .\Asakai.ipa
-Get-Content .\Asakai.ipa.sha256
+$expected = ((Get-Content -Raw .\Asakai.ipa.sha256) -split '\s+')[0]
+$actual = (Get-FileHash -Algorithm SHA256 .\Asakai.ipa).Hash
+if ($expected -ne $actual) { throw 'IPA SHA-256 校验失败，请重新下载' }
+$actual
+Get-Content .\device-validation.txt
 ```
 
-两行 SHA-256 的十六进制值应一致（大小写无关）。外层 ZIP 解压后应得到 `Asakai.ipa`、`Asakai.ipa.sha256`、`device-validation.txt`。**不再解压 Asakai.ipa，也不将外层 ZIP 导入 SideStore。** 若下载文件的实际布局不同，用 `Get-ChildItem -Recurse` 找到 IPA 所在目录再核对。
+校验通过后，将输出的 SHA-256 与 [对应运行的构建记录](Docs/BUILD_RECORD.md) 比对，确认下载的构建号正确。外层 ZIP 解压后应得到 `Asakai.ipa`、`Asakai.ipa.sha256`、`device-validation.txt`。**只把 `Asakai.ipa` 导入 SideStore，保留 IPA 的原始压缩格式。** 若下载文件的实际布局不同，用 `Get-ChildItem -Recurse` 找到 IPA 所在目录再核对。
 
 ## 5. 在 iPhone 文件 App 中找到 IPA，并用 SideStore 重签
 
@@ -132,7 +139,7 @@ Get-Content .\Asakai.ipa.sha256
 |---|---|
 | Actions 没有 Run workflow | 确认 `.github/workflows/ios_build.yml` 位于默认分支；Actions 已启用；有写权限。 |
 | Xcode 26.6 找不到 | 核对 runner 官方清单，修改固定路径及版本，重新执行；不要回退 Xcode 16。 |
-| iOS 编译错误 | 下载构建记录，保留完整第一条错误和 SDK 版本；本次 Linux 无 iOS SDK，尚未类型检查 Apple 接口。 |
+| iOS 编译错误 | 下载该次构建记录，保留第一条完整错误、提交号和 SDK 版本。 |
 | Test failed / device-release skipped | 查看 SimulatorTests.xcresult 和 simulator-tests.log；先修复测试，再生成 IPA。 |
 | 无 Asakai-unsigned | 真机 job 未成功；检查构建/校验日志。禁止用模拟器文件替代。 |
 | SideStore 提示签名、证书或 App ID 限额 | 核对剩余名额、原账号及当前官方限制；保持 Bundle ID 一致，避免不必要地撤销其他 App 的证书。 |
@@ -156,7 +163,8 @@ Asakai/
 │  ├─ AudioCapture.swift              AVAudioSession/Engine、输入门控、格式转换
 │  └─ DeviceServices.swift            Speech、Translation、Foundation Models
 ├─ Core/                              纯 Swift 字幕及回答策略，App 与 SwiftPM 共用
-├─ Tests/CoreTests.swift              同一套 XCTest（SwiftPM / iOS XCTest）
+├─ Tests/CoreTests.swift              共享 XCTest（SwiftPM / iOS XCTest）
+├─ Tests/DevicePipelineTests.swift    iOS 专用的音频转换、电平与资源准备测试
 ├─ Package.swift                      Linux/macOS 核心独立构建
 ├─ Config/                            Base.xcconfig、Info.plist
 ├─ Scripts/                           生成工程、选 SDK/模拟器、构建和校验 IPA
@@ -171,7 +179,7 @@ python Scripts/generate_project.py --check
 python -m unittest discover -s Scripts -p 'test_*.py' -v
 ```
 
-添加/删除 `App/`、`Core/`、`Tests/` 的 `.swift` 文件后，用 `python Scripts/generate_project.py` 重新生成工程并提交；生成器 v1 仅用 Python 标准库、ID 确定性、无需 XcodeGen/第三方依赖。不要同时手改生成的 pbxproj（下次生成会覆盖）。
+添加或删除 `App/`、`Core/`、`Tests/` 下的 `.swift` 文件后，用 Python 3.10+ 运行 `python Scripts/generate_project.py`，提交生成结果。生成器 v1 仅用 Python 标准库、ID 确定性、无需 XcodeGen 或第三方依赖。不要同时手改生成的 pbxproj，下次生成会覆盖。
 
 可选 WSL Linux + Swift 6.2+，或 Mac 终端，运行 `swift test`、`swift build -c release`，测试纯逻辑；Windows 上仅 VS Code 不能构建 iOS App。Mac 用户可以 `open Asakai.xcodeproj` 选择共享 `Asakai` scheme，运行模拟器测试，或 `export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer` 后 `bash Scripts/build_device.sh`。真机签名不在工程自动构建范围内。
 
