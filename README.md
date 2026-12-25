@@ -2,7 +2,9 @@
 
 **iOS 26+ SwiftUI 工程。已通过 Xcode 模拟器测试和 iPhoneOS Release 打包，重签安装与真机功能待验收。**
 
-**真机验收用 v0.1.0 (2)**，对应提交 `3c06965`。从 [第 4 次构建](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456) 下载 [Asakai-unsigned](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832264382)，只解压外层 ZIP，按 [第 5 节](#5-在-iphone-文件-app-中找到-ipa并用-sidestore-重签) 用 SideStore 重签。启动后先按 [真机验收清单](Docs/DEVICE_CHECKLIST.md) 做 D01–D04。产物保留 7 天。
+**日语快速出字在 v0.1.0 (3) 中提供**，对应提交 `6690136`。[第 5 次构建](https://github.com/Xleia/Meet_Assistant/actions/runs/51749084752)已通过模拟器测试，首次真机打包未获分配运行器。现有构建号 2 不含快速出字功能。
+
+上一个已验证的真机安装包为 v0.1.0 (2)，对应提交 `3c06965`。从 [第 4 次构建](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456) 下载 [Asakai-unsigned](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832264382)，只解压外层 ZIP，按 [第 5 节](#5-在-iphone-文件-app-中找到-ipa并用-sidestore-重签) 用 SideStore 重签。启动后先按 [真机验收清单](Docs/DEVICE_CHECKLIST.md) 做 D01–D04。产物保留 7 天。
 
 面向 iPhone 15 Pro Max、Windows 11 和 VS Code。首版仅处理自己朗读、播放的日语练习或已经明确获准的音源。没有 Teams 客户端集成、没有客户电脑安装步骤、没有云端 AI、API Key 或服务器。请遵守组织安全政策及会议参与者的授权；客户会议内容不得默认视为已获准。
 
@@ -12,8 +14,8 @@
 |---|---|
 | SwiftUI 界面、音源测试、识别、翻译与选句 | 通过 Xcode 编译，实际效果待真机验证 |
 | iOS App target、XCTest target、共享 Scheme | Xcode 26.6 在 iOS 26.5 模拟器运行测试 |
-| Swift 核心单元测试 | Linux、macOS 和 iOS 模拟器各通过 13 项 |
-| iOS 专用测试 | 模拟器另通过 4 项，共 17 项，覆盖双声道电平、连续降采样、资源准备关闭和失败后重试 |
+| Swift 核心单元测试 | macOS 的 SwiftPM 和 iOS 模拟器各通过 15 项 |
+| iOS 专用测试 | 模拟器另通过 5 项，共 20 项，覆盖快速出字配置、双声道电平、连续降采样、资源准备关闭和失败后重试 |
 | iPhoneOS arm64 Release | 已生成未签名 IPA，已校验 SHA-256、平台、包结构和签名状态 |
 | Mach-O 校验模拟测试 | Python 6 项通过 |
 | SideStore 安装、离线语言资源、麦克风和 USB 输入 | 待真机验收 |
@@ -109,6 +111,10 @@ Get-Content .\device-validation.txt
 
 ### D. 实时字幕（先读自己的练习）
 
+「日语快速出字」默认开启。识别器给出临时文字后，页面立即显示并允许修正。首批字数和刷新间隔由系统决定。人名、术语等识别准确率可能下降，可停止采集后关闭该开关。两种模式都只翻译已定稿片段。
+
+如果觉得出字慢，停止后打开「诊断」查看首批字数、首次出字估算和临时更新间隔。按 [D08 对比表](Docs/DEVICE_CHECKLIST.md) 用同样的练习比较两种模式，分开判断日语出字、定稿和中文翻译分别花了多久。
+
 选择内置麦克风、勾选授权提示、开始实时字幕。朗读 [练习与验收文本](Docs/DEVICE_CHECKLIST.md) 的三句，中间停顿。临时识别只显示日语，最终稳定片段才提交翻译。回答候选固定按待确认、肯定、否定/婉拒排序；后两条只有事实成立才可以照读。对已停止时的翻译失败行，可点重试（只处理留存文本，不重新启麦克风）。新开会话清空旧字幕；“清空”会停止并清除历史与上下文。停止保留当前稳定字幕供查看；迟到的结果不得回填。
 
 准备好资源后，退出 SideStore，关闭网络（飞行模式后确认 Wi-Fi 也关掉），用自己的素材再次开始。检查识别和翻译确实可运行，记录真实结果，不能用模拟页冒充。设备模型不可用、识别错误、翻译错误均由独立状态提示。30 分钟练习验证发热、耗电、是否掉线、内存和字幕延迟。若 App 卡顿或输入队列积压，它应停止而不是继续产出可能缺失的字幕。
@@ -164,7 +170,7 @@ Asakai/
 │  └─ DeviceServices.swift            Speech、Translation、Foundation Models
 ├─ Core/                              纯 Swift 字幕及回答策略，App 与 SwiftPM 共用
 ├─ Tests/CoreTests.swift              共享 XCTest（SwiftPM / iOS XCTest）
-├─ Tests/DevicePipelineTests.swift    iOS 专用的音频转换、电平与资源准备测试
+├─ Tests/DevicePipelineTests.swift    iOS 专用的快速出字配置、音频转换、电平与资源准备测试
 ├─ Package.swift                      Linux/macOS 核心独立构建
 ├─ Config/                            Base.xcconfig、Info.plist
 ├─ Scripts/                           生成工程、选 SDK/模拟器、构建和校验 IPA

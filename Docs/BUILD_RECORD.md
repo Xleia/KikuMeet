@@ -2,11 +2,18 @@
 
 ## 2026-12-25 · GitHub Actions
 
-以下两次成功构建共用 Bundle ID `com.asakai.practice`、版本 `0.1.0`、部署目标 iOS 26.0。下载时认准该次运行里的 **Asakai-unsigned**。工作流保留产物 7 天，以下记录保留提交号和解压后 IPA 的 SHA-256。
+以下构建共用 Bundle ID `com.asakai.practice`、版本 `0.1.0`、部署目标 iOS 26.0。下载时认准该次运行里的 **Asakai-unsigned**。工作流保留产物 7 天，以下记录保留提交号和解压后 IPA 的 SHA-256。
+
+### [第 5 次运行](https://github.com/Xleia/Meet_Assistant/actions/runs/51749084752) · 构建号 3 · `6690136`
+
+- [模拟器任务](https://github.com/Xleia/Meet_Assistant/actions/runs/51749084752/job/159977563182)通过。[测试报告](https://github.com/Xleia/Meet_Assistant/actions/runs/51749084752/artifacts/17834491941)中 SwiftPM 通过 15 项，iOS 26.5 的 iPhone 17 Pro Max 模拟器通过 20 项，包含共享的 15 项核心测试。
+- 新增 3 项测试。检查快速出字默认开启且普通模式仍提供临时结果，模拟「本日」→「本日中」→「本日中です。」的更新和翻译触发时机，检查过期回调不会污染新会话的诊断数据。
+- 用例使用模拟文字与时间戳。系统返回首批文字的耗时、字数和准确率需要按 [D08](DEVICE_CHECKLIST.md) 在真机上对比。真实语音没有固定的两字或三字刷新保证。
+- [首次真机打包](https://github.com/Xleia/Meet_Assistant/actions/runs/51749084752/job/159980503463)等待 15 分钟后被 GitHub 取消。GitHub 报告托管运行器多次未能接收任务，未进入编译步骤，未生成 IPA。
 
 ### [第 4 次运行](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456) · 构建号 2 · `3c06965`
 
-**建议用此版本开始真机验收。** 从 [Asakai-unsigned](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832264382) 下载外层 ZIP，解压一次，用 SideStore 导入其中的 `Asakai.ipa`。重签后在首页核对 `v0.1.0 (2)`。
+此版本保留为快速出字改动前的基准。 从 [Asakai-unsigned](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832264382) 下载外层 ZIP，解压一次，用 SideStore 导入其中的 `Asakai.ipa`。重签后在首页核对 `v0.1.0 (2)`。
 
 | 检查项 | 结果 |
 |---|---|
