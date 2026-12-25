@@ -1,0 +1,418 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		7D4034BA0F402AE42C761463 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Suggestions.swift";
+			sourceTree = "<group>";
+		};
+		1C56E4E7DF6D008A15CA07C8 = {
+			isa = PBXBuildFile;
+			fileRef = 7D4034BA0F402AE42C761463;
+		};
+		E0A2BC9A380A1E847474DCCA = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Transcript.swift";
+			sourceTree = "<group>";
+		};
+		4D431380E54F7AB69613A8BC = {
+			isa = PBXBuildFile;
+			fileRef = E0A2BC9A380A1E847474DCCA;
+		};
+		731E6A543A6B8C2055FD3EB5 = {
+			isa = PBXGroup;
+			children = (
+				7D4034BA0F402AE42C761463,
+				E0A2BC9A380A1E847474DCCA,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		077EE354FD1C772CAC814655 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "AsakaiApp.swift";
+			sourceTree = "<group>";
+		};
+		F75BE75D06D344B736827F85 = {
+			isa = PBXBuildFile;
+			fileRef = 077EE354FD1C772CAC814655;
+		};
+		FF60213DDA5E8C5A5343C3C0 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "AudioCapture.swift";
+			sourceTree = "<group>";
+		};
+		ED64906A9312DA2CDDDBA1F4 = {
+			isa = PBXBuildFile;
+			fileRef = FF60213DDA5E8C5A5343C3C0;
+		};
+		3FE57345F7060C5998DE97CC = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "DeviceServices.swift";
+			sourceTree = "<group>";
+		};
+		EEE4C5A70B59AB720A05CE00 = {
+			isa = PBXBuildFile;
+			fileRef = 3FE57345F7060C5998DE97CC;
+		};
+		D3D524D52869DEAA7E3E2D3E = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "MeetingModel.swift";
+			sourceTree = "<group>";
+		};
+		ED1181476730F54BB013FA2B = {
+			isa = PBXBuildFile;
+			fileRef = D3D524D52869DEAA7E3E2D3E;
+		};
+		11E5A6D79D94AC6BFC453BF7 = {
+			isa = PBXGroup;
+			children = (
+				077EE354FD1C772CAC814655,
+				FF60213DDA5E8C5A5343C3C0,
+				3FE57345F7060C5998DE97CC,
+				D3D524D52869DEAA7E3E2D3E,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		F24287891787464C7F484EF1 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "CoreTests.swift";
+			sourceTree = "<group>";
+		};
+		2586218131DC5DB243660AE7 = {
+			isa = PBXBuildFile;
+			fileRef = F24287891787464C7F484EF1;
+		};
+		F6FB9658C87709AAFF74B8AA = {
+			isa = PBXGroup;
+			children = (
+				F24287891787464C7F484EF1,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		5B2E86E39398FC889E83408A = {
+			isa = PBXFileReference;
+			lastKnownFileType = "text.xcconfig";
+			path = "Base.xcconfig";
+			sourceTree = "<group>";
+		};
+		47B334F6F0F8C5DE7C207608 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "text.plist.xml";
+			path = "Info.plist";
+			sourceTree = "<group>";
+		};
+		F3B9995FD8E08201FB0A08FB = {
+			isa = PBXGroup;
+			children = (
+				5B2E86E39398FC889E83408A,
+				47B334F6F0F8C5DE7C207608,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		63A675B5CFE59C3CB745460F = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.application";
+			includeInIndex = 0;
+			path = "Asakai.app";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		57695AD673F2001901F968B6 = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.cfbundle";
+			includeInIndex = 0;
+			path = "AsakaiTests.xctest";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		037EB76C165A99F3E9113273 = {
+			isa = PBXGroup;
+			children = (
+				63A675B5CFE59C3CB745460F,
+				57695AD673F2001901F968B6,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AE0BBBB862F39B52FBD874AA = {
+			isa = PBXGroup;
+			children = (
+				731E6A543A6B8C2055FD3EB5,
+				11E5A6D79D94AC6BFC453BF7,
+				F6FB9658C87709AAFF74B8AA,
+				F3B9995FD8E08201FB0A08FB,
+				037EB76C165A99F3E9113273,
+			);
+			sourceTree = "<group>";
+		};
+		26921B8AC670525C3D5EFD70 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CLANG_ENABLE_MODULES" = YES;
+				"CLANG_ENABLE_OBJC_ARC" = YES;
+				"ENABLE_TESTABILITY" = YES;
+				"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = DEBUG;
+				"DEBUG_INFORMATION_FORMAT" = dwarf;
+				"ONLY_ACTIVE_ARCH" = YES;
+				"GCC_C_LANGUAGE_STANDARD" = gnu17;
+				"COPY_PHASE_STRIP" = NO;
+			};
+			name = Debug;
+			baseConfigurationReference = 5B2E86E39398FC889E83408A;
+		};
+		6594DA7505F4952DDA52C421 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CLANG_ENABLE_MODULES" = YES;
+				"CLANG_ENABLE_OBJC_ARC" = YES;
+				"ENABLE_TESTABILITY" = NO;
+				"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "$(inherited)";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf-with-dsym";
+				"ONLY_ACTIVE_ARCH" = NO;
+				"GCC_C_LANGUAGE_STANDARD" = gnu17;
+				"COPY_PHASE_STRIP" = NO;
+			};
+			name = Release;
+			baseConfigurationReference = 5B2E86E39398FC889E83408A;
+		};
+		F8E5D5714ED1BE2DEB2864BE = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				26921B8AC670525C3D5EFD70,
+				6594DA7505F4952DDA52C421,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		507EB9BC1F94F5F7461AAB5F = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = Asakai;
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(ASAKAI_BUNDLE_ID)";
+				"INFOPLIST_FILE" = "Config/Info.plist";
+				"GENERATE_INFOPLIST_FILE" = NO;
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"SKIP_INSTALL" = NO;
+				"ENABLE_PREVIEWS" = YES;
+			};
+			name = Debug;
+		};
+		1B1EDB6768E725AF5EC2B00E = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = Asakai;
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(ASAKAI_BUNDLE_ID)";
+				"INFOPLIST_FILE" = "Config/Info.plist";
+				"GENERATE_INFOPLIST_FILE" = NO;
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"SKIP_INSTALL" = NO;
+				"ENABLE_PREVIEWS" = YES;
+			};
+			name = Release;
+		};
+		8E3E42D4DE7054D4792955B9 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				507EB9BC1F94F5F7461AAB5F,
+				1B1EDB6768E725AF5EC2B00E,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		255C758CA3F931302993436C = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = AsakaiTests;
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(ASAKAI_BUNDLE_ID).tests";
+				"GENERATE_INFOPLIST_FILE" = YES;
+				"TEST_HOST" = "$(BUILT_PRODUCTS_DIR)/Asakai.app/Asakai";
+				"BUNDLE_LOADER" = "$(TEST_HOST)";
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				"SKIP_INSTALL" = YES;
+			};
+			name = Debug;
+		};
+		A16F62514D6B071FBEECCCEB = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"PRODUCT_NAME" = AsakaiTests;
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(ASAKAI_BUNDLE_ID).tests";
+				"GENERATE_INFOPLIST_FILE" = YES;
+				"TEST_HOST" = "$(BUILT_PRODUCTS_DIR)/Asakai.app/Asakai";
+				"BUNDLE_LOADER" = "$(TEST_HOST)";
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				"SKIP_INSTALL" = YES;
+			};
+			name = Release;
+		};
+		DCCBBE7232D4BD3FA2C06BA9 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				255C758CA3F931302993436C,
+				A16F62514D6B071FBEECCCEB,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		323CF870D520FE4A1893AB61 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1C56E4E7DF6D008A15CA07C8,
+				4D431380E54F7AB69613A8BC,
+				F75BE75D06D344B736827F85,
+				ED64906A9312DA2CDDDBA1F4,
+				EEE4C5A70B59AB720A05CE00,
+				ED1181476730F54BB013FA2B,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		619FB9B3D2D9C5306DFB5BEB = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		358CAD02248D9DBF30CA7486 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		88A17CC12FA50617D3177D19 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2586218131DC5DB243660AE7,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		90F7C9F19D835F64931A4F1C = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		120B45B04B4CFA064538DD61 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00753F6F9683211F6BCFD648 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8E3E42D4DE7054D4792955B9;
+			buildPhases = (
+				323CF870D520FE4A1893AB61,
+				619FB9B3D2D9C5306DFB5BEB,
+				358CAD02248D9DBF30CA7486,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Asakai;
+			productName = Asakai;
+			productReference = 63A675B5CFE59C3CB745460F;
+			productType = "com.apple.product-type.application";
+		};
+		869AD760120C69C8453016B7 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B9AD487AEDDC4CE3A9244F55;
+			proxyType = 1;
+			remoteGlobalIDString = 00753F6F9683211F6BCFD648;
+			remoteInfo = Asakai;
+		};
+		125000F4776412952B2FE824 = {
+			isa = PBXTargetDependency;
+			target = 00753F6F9683211F6BCFD648;
+			targetProxy = 869AD760120C69C8453016B7;
+		};
+		009CE84D60831EC93962F0AD = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DCCBBE7232D4BD3FA2C06BA9;
+			buildPhases = (
+				88A17CC12FA50617D3177D19,
+				90F7C9F19D835F64931A4F1C,
+				120B45B04B4CFA064538DD61,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				125000F4776412952B2FE824,
+			);
+			name = AsakaiTests;
+			productName = AsakaiTests;
+			productReference = 57695AD673F2001901F968B6;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		B9AD487AEDDC4CE3A9244F55 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					00753F6F9683211F6BCFD648 = {
+						CreatedOnToolsVersion = "26.0";
+					};
+					009CE84D60831EC93962F0AD = {
+						CreatedOnToolsVersion = "26.0";
+						TestTargetID = 00753F6F9683211F6BCFD648;
+					};
+				};
+			};
+			buildConfigurationList = F8E5D5714ED1BE2DEB2864BE;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = AE0BBBB862F39B52FBD874AA;
+			productRefGroup = 037EB76C165A99F3E9113273;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				00753F6F9683211F6BCFD648,
+				009CE84D60831EC93962F0AD,
+			);
+		};
+	};
+	rootObject = B9AD487AEDDC4CE3A9244F55;
+}

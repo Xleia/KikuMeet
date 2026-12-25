@@ -1,0 +1,90 @@
+name: Asakai iOS build (unsigned)
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 'Stable Bundle ID (keep the same on updates)'
+        required: true
+        default: 'com.asakai.practice'
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: asakai-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  BUNDLE_ID: ${{ inputs.bundle_id }}
+jobs:
+  simulator-tests:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Select pinned Xcode and print SDK versions
+        run: bash Scripts/select_xcode.sh
+      - name: Project integrity and core tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Scripts/generate_project.py --check
+          plutil -lint Asakai.xcodeproj/project.pbxproj Config/Info.plist
+          mkdir -p out
+          swift test 2>&1 | tee out/core-tests.log
+          python3 -m unittest discover -s Scripts -p 'test_*.py'
+          xcodebuild -project Asakai.xcodeproj -list
+      - name: Simulator tests (iOS 26)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || exit 1
+          xcrun simctl list devices available
+          UDID=$(python3 Scripts/select_simulator.py)
+          xcodebuild -project Asakai.xcodeproj -scheme Asakai -configuration Debug \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath DerivedData/simulator -resultBundlePath out/SimulatorTests.xcresult \
+            -parallel-testing-enabled NO ASAKAI_BUNDLE_ID="$BUNDLE_ID" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test 2>&1 | tee out/simulator-tests.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Asakai-simulator-test-record
+          path: |
+            out/core-tests.log
+            out/simulator-tests.log
+            out/SimulatorTests.xcresult
+          if-no-files-found: warn
+          retention-days: 7
+  device-release:
+    needs: simulator-tests
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Select pinned Xcode and print SDK versions
+        run: bash Scripts/select_xcode.sh
+      - name: Build and validate unsigned iPhoneOS Release IPA
+        run: bash Scripts/build_device.sh
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: Asakai-unsigned
+          path: |
+            out/Asakai.ipa
+            out/Asakai.ipa.sha256
+            out/device-validation.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Asakai-device-build-record
+          path: |
+            out/device-build.log
+            out/device-validation.txt
+          if-no-files-found: warn
+          retention-days: 7

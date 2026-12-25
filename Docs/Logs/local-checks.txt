@@ -1,0 +1,82 @@
+=== Actual local environment ===
+Fri Dec 25 04:50:38 UTC 2026
+Linux 6.18.64 x86_64
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+Python 3.13.5
+git version 2.47.3
+xcodebuild: unavailable
+=== Deterministic project check ===
+Project and shared scheme verified
+=== plist lint ===
+Asakai.xcodeproj/project.pbxproj: OK
+Config/Info.plist: OK
+=== Swift syntax parse (not iOS typecheck) ===
+Swift parse: OK
+=== shell syntax ===
+Scripts/build_device.sh: OK
+Scripts/select_xcode.sh: OK
+=== XML and workflow YAML structure ===
+Shared scheme XML and both target references: OK
+Workflow YAML manual-only/two jobs/runner/dependency: OK (structural only)
+=== Python validator unit tests (synthetic headers only) ===
+test_device_header (test_validate_ipa.ValidatorTests.test_device_header) ... ok
+test_reject_old_target (test_validate_ipa.ValidatorTests.test_reject_old_target) ... ok
+test_reject_signed (test_validate_ipa.ValidatorTests.test_reject_signed) ... ok
+test_reject_sim_arm64 (test_validate_ipa.ValidatorTests.test_reject_sim_arm64) ... ok
+test_reject_truncated (test_validate_ipa.ValidatorTests.test_reject_truncated) ... ok
+test_reject_x86 (test_validate_ipa.ValidatorTests.test_reject_x86) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.000s
+
+OK
+=== Swift core release build ===
+Building for production...
+[0/2] Write sources
+[1/2] Write swift-version--1BA0962812E73E12.txt
+[3/3] Compiling AsakaiCore Suggestions.swift
+Build complete! (2.26s)
+=== Swift core XCTest ===
+Building for debugging...
+[0/3] Write swift-version--1BA0962812E73E12.txt
+Build complete! (0.13s)
+Test Suite 'All tests' started at 2026-12-25 04:50:45.065
+Test Suite 'debug.xctest' started at 2026-12-25 04:50:45.066
+Test Suite 'CoreTests' started at 2026-12-25 04:50:45.066
+Test Case 'CoreTests.testAcceptanceFixturesAndFallback' started at 2026-12-25 04:50:45.066
+Test Case 'CoreTests.testAcceptanceFixturesAndFallback' passed (0.004 seconds)
+Test Case 'CoreTests.testBoundAndEviction' started at 2026-12-25 04:50:45.071
+Test Case 'CoreTests.testBoundAndEviction' passed (0.001 seconds)
+Test Case 'CoreTests.testConfirmationRequestSpecificAndUnrelatedOutputRejected' started at 2026-12-25 04:50:45.071
+Test Case 'CoreTests.testConfirmationRequestSpecificAndUnrelatedOutputRejected' passed (0.0 seconds)
+Test Case 'CoreTests.testCoveredRangeReplacement' started at 2026-12-25 04:50:45.072
+Test Case 'CoreTests.testCoveredRangeReplacement' passed (0.0 seconds)
+Test Case 'CoreTests.testDuplicateVersusRealRepeat' started at 2026-12-25 04:50:45.072
+Test Case 'CoreTests.testDuplicateVersusRealRepeat' passed (0.0 seconds)
+Test Case 'CoreTests.testExternalUnplugAndSwitch' started at 2026-12-25 04:50:45.073
+Test Case 'CoreTests.testExternalUnplugAndSwitch' passed (0.0 seconds)
+Test Case 'CoreTests.testModelOutputValidation' started at 2026-12-25 04:50:45.073
+Test Case 'CoreTests.testModelOutputValidation' passed (0.0 seconds)
+Test Case 'CoreTests.testOutOfOrderAndRevision' started at 2026-12-25 04:50:45.073
+Test Case 'CoreTests.testOutOfOrderAndRevision' passed (0.101 seconds)
+Test Case 'CoreTests.testRetryInvalidatesOldToken' started at 2026-12-25 04:50:45.174
+Test Case 'CoreTests.testRetryInvalidatesOldToken' passed (0.0 seconds)
+Test Case 'CoreTests.testStopAndRestartLateCallbacks' started at 2026-12-25 04:50:45.174
+Test Case 'CoreTests.testStopAndRestartLateCallbacks' passed (0.0 seconds)
+Test Case 'CoreTests.testTextOnlyRetryAfterStopUsesFreshEpoch' started at 2026-12-25 04:50:45.174
+Test Case 'CoreTests.testTextOnlyRetryAfterStopUsesFreshEpoch' passed (0.0 seconds)
+Test Case 'CoreTests.testThreeIndependentStartStopCycles' started at 2026-12-25 04:50:45.175
+Test Case 'CoreTests.testThreeIndependentStartStopCycles' passed (0.0 seconds)
+Test Case 'CoreTests.testVolatileRevisionAndRevocation' started at 2026-12-25 04:50:45.175
+Test Case 'CoreTests.testVolatileRevisionAndRevocation' passed (0.0 seconds)
+Test Suite 'CoreTests' passed at 2026-12-25 04:50:45.175
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.108 (0.108) seconds
+Test Suite 'debug.xctest' passed at 2026-12-25 04:50:45.175
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.108 (0.108) seconds
+Test Suite 'All tests' passed at 2026-12-25 04:50:45.175
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.108 (0.108) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
