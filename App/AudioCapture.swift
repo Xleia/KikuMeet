@@ -1,6 +1,7 @@
 import AVFoundation
 import Speech
 import Foundation
+import os
 
 struct AppFailure: LocalizedError {
     let message: String
@@ -151,7 +152,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                     else {
                         if converter == nil { converter = AVAudioConverter(from: buffer.format, to: target) }
                         guard let converter, converter.inputFormat == buffer.format else { throw AppFailure("采样率或声道改变") }
-                        output = try convert(buffer, using: converter, to: target)
+                        output = try convert(buffer, using: converter)
                     }
                     guard gate.isOpen(), matches(rule) else { fail("音源已改变，停止处理"); break }
                     if output.frameLength > 0 {
@@ -166,19 +167,27 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             }
         }
     }
-    nonisolated private static func convert(_ buffer: AVAudioPCMBuffer, using converter: AVAudioConverter, to format: AVAudioFormat) throws -> AVAudioPCMBuffer {
+    nonisolated static func convert(_ buffer: AVAudioPCMBuffer, using converter: AVAudioConverter) throws -> AVAudioPCMBuffer {
+        let format = converter.outputFormat
         let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate) + 256)
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { throw AppFailure("无法分配转换缓冲区") }
-        var consumed = false
+        // The converter can ask for input repeatedly. Hand off our copy exactly
+        // once, then signal a temporary gap without ending the ongoing stream.
+        let pending = OSAllocatedUnfairLock<OwnedBuffer?>(initialState: OwnedBuffer(value: buffer))
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, flag in
-            if consumed { flag.pointee = .noDataNow; return nil }
-            consumed = true; flag.pointee = .haveData; return buffer
+            let next = pending.withLock { frame in
+                defer { frame = nil }
+                return frame
+            }
+            guard let next else { flag.pointee = .noDataNow; return nil }
+            flag.pointee = .haveData
+            return next.value
         }
         if status == .error { throw error ?? NSError(domain: "Asakai.Audio", code: 1) }
         return output
     }
-    nonisolated private static func level(_ buffer: AVAudioPCMBuffer) -> Double {
+    nonisolated static func level(_ buffer: AVAudioPCMBuffer) -> Double {
         guard buffer.frameLength > 0 else { return -80 }
         let n = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
         guard channels > 0 else { return -80 }

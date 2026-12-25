@@ -38,7 +38,7 @@ struct MeetingView: View {
         }
         .sheet(isPresented: $diagnostics) { DiagnosticsView(model: model) }
         .sheet(isPresented: $history) { HistoryView(model: model) }
-        .sheet(isPresented: $prepareSheet) {
+        .sheet(isPresented: $prepareSheet, onDismiss: { model.cancelTranslationPreparation() }) {
             NavigationStack {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("日语 → 简体中文").font(.title2.bold())
@@ -50,9 +50,8 @@ struct MeetingView: View {
                     Spacer()
                 }.padding()
                 .navigationTitle("翻译资源")
-                .translationTask(source: AppleTranslation.source, target: AppleTranslation.target) { session in
-                    await model.prepareTranslation(using: session)
-                }
+                .translationTask(source: AppleTranslation.source, target: AppleTranslation.target,
+                                 action: model.prepareTranslation(using:))
             }.presentationDetents([.medium, .large])
         }
     }

@@ -111,29 +111,54 @@ import CoreMedia
         @unknown default: return "未知状态"
         }
     }
-    func prepareTranslation(using session: TranslationSession) async {
-        guard phase == .idle, !checkingResources, !preparingTranslation, translations.isEmpty else { return }
-        preparingTranslation = true; translationError = nil
-        let id = UUID(); translationPrepID = id
-        defer { if translationPrepID == id { preparingTranslation = false; translationPrepID = nil } }
-        do {
-            let status = await AppleTranslation.status()
-            guard translationPrepID == id else { return }
-            guard status != .unsupported else { throw AppFailure("当前设备不支持 ja → zh-Hans。保留日语字幕。") }
-            if status != .installed {
-                translationStatus = "等待系统下载确认…"
-                try await session.prepareTranslation()
-            }
+    // SwiftUI owns this session for the lifetime of its translationTask.
+    // Only the request ID and status/error values cross to the main actor.
+    nonisolated func prepareTranslation(using session: TranslationSession) async {
+        await prepareTranslationResources {
+            try await session.prepareTranslation()
             try Task.checkCancellation()
-            let after = await AppleTranslation.status()
-            guard translationPrepID == id else { return }
-            translationStatus = Self.describeTranslation(after)
-            if after != .installed { translationError = "资源仍未就绪。联网后重新准备。" }
+            return await AppleTranslation.status()
+        }
+    }
+    nonisolated func prepareTranslationResources(_ prepare: () async throws -> LanguageAvailability.Status) async {
+        guard let id = await beginTranslationPreparation() else { return }
+        do {
+            try Task.checkCancellation()
+            let status = try await prepare()
+            await finishTranslationPreparation(id, result: .success(status))
         } catch {
-            guard translationPrepID == id else { return }
+            await finishTranslationPreparation(id, result: .failure(error))
+        }
+    }
+    private func beginTranslationPreparation() -> UUID? {
+        guard !busy, !Task.isCancelled else { return nil }
+        let id = UUID()
+        translationPrepID = id
+        preparingTranslation = true
+        translationError = nil
+        translationStatus = "检查语言资源，等待系统确认…"
+        return id
+    }
+    private func finishTranslationPreparation(_ id: UUID, result: Result<LanguageAvailability.Status, Error>) {
+        guard translationPrepID == id else { return }
+        guard !Task.isCancelled else { cancelTranslationPreparation(); return }
+        translationPrepID = nil
+        preparingTranslation = false
+        switch result {
+        case .success(let status):
+            translationStatus = Self.describeTranslation(status)
+            if status == .unsupported { translationError = "当前设备不支持 ja → zh-Hans。保留日语字幕。" }
+            else if status != .installed { translationError = "资源仍未就绪。联网后重新准备。" }
+        case .failure(let error):
             translationStatus = "准备未完成"
             translationError = "准备失败：\(error.localizedDescription)。可重新准备。"
         }
+    }
+    func cancelTranslationPreparation() {
+        guard translationPrepID != nil else { return }
+        translationPrepID = nil
+        preparingTranslation = false
+        translationStatus = "准备已取消，请重新检查"
     }
     func start() {
         guard mode != .demo, authorized, !busy else { return }
@@ -281,7 +306,7 @@ import CoreMedia
         if let reason { errorMessage = reason }
         runID = nil; captureStart = nil
         if checkingResources { resourceID = nil; resourceTask?.cancel(); resourceTask = nil; checkingResources = false; speechStatus = "检查／准备已取消，请重新检查" }
-        if preparingTranslation { translationPrepID = nil; preparingTranslation = false; translationStatus = "准备已取消，请重新检查" }
+        cancelTranslationPreparation()
         // Close the audio gate first and invalidate every recognition / translation token.
         capture.stop(); audio = AudioSnapshot(); stopTextWork()
         startTask?.cancel(); startTask = nil; resultTask?.cancel(); resultTask = nil
@@ -302,7 +327,7 @@ import CoreMedia
     func background() {
         if phase != .idle || !translations.isEmpty { stop(reason: "应用进入后台，已停止。请手动重新开始。") }
         resourceID = nil; resourceTask?.cancel(); resourceTask = nil; checkingResources = false
-        translationPrepID = nil; preparingTranslation = false
+        cancelTranslationPreparation()
         authorized = false
     }
 }

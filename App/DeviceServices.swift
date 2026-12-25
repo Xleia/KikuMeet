@@ -4,25 +4,23 @@ import Translation
 import FoundationModels
 
 /// Extension point for a future separately authorized text service. No network implementation.
-@MainActor protocol TextTranslationService {
+protocol TextTranslationService: Sendable {
     func translate(_ text: String) async throws -> String
 }
-@MainActor struct AppleTranslation: TextTranslationService {
+struct AppleTranslation: TextTranslationService {
     static let source = Locale.Language(identifier: "ja")
     static let target = Locale.Language(identifier: "zh-Hans")
     static func status() async -> LanguageAvailability.Status {
         await LanguageAvailability().status(from: source, to: target)
     }
     func translate(_ text: String) async throws -> String {
+        try Task.checkCancellation()
         guard await Self.status() == .installed else { throw AppFailure("翻译语言未就绪，请停止采集，准备日中翻译资源后重试。") }
         try Task.checkCancellation()
+        // Keep the non-Sendable session local to one request. A cancelled request
+        // may still finish in the framework, but cannot publish a result.
         let session = TranslationSession(installedSource: Self.source, target: Self.target)
-        // Cancellation plus token checking at the caller protects against late responses.
-        let response = try await withTaskCancellationHandler {
-            try await session.translate(text)
-        } onCancel: {
-            Task { @MainActor in session.cancel() }
-        }
+        let response = try await session.translate(text)
         try Task.checkCancellation()
         guard !response.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppFailure("翻译为空，请重试。") }
         return response.targetText
