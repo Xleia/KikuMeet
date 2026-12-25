@@ -115,7 +115,12 @@ struct MeetingView: View {
                 ForEach(InputKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).disabled(model.busy)
             Toggle("仅处理自己的练习或明确获准的音源", isOn: $model.authorized).disabled(model.busy)
-            if model.mode == .live { Toggle("使用设备模型辅助选句（不可用时用固定句库）", isOn: $model.useModel).disabled(model.busy) }
+            if model.mode == .live {
+                Toggle("日语快速出字", isOn: $model.fastCaptions).disabled(model.busy)
+                Text("开启后优先出字，准确率可能降低。中文在日语定稿后翻译。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("使用设备模型辅助选句（不可用时用固定句库）", isOn: $model.useModel).disabled(model.busy)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack { resourceButtons }
                 VStack(alignment: .leading) { resourceButtons }
@@ -165,15 +170,17 @@ struct MeetingView: View {
     private var livePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !model.transcript.provisional.isEmpty {
-                Text("临时识别 · 尚未翻译").font(.caption.bold()).foregroundStyle(.orange)
+                Text("日语听写中 · 可能修正").font(.caption.bold()).foregroundStyle(.secondary)
                 Text(model.transcript.provisional).font(.title2.bold()).textSelection(.enabled)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3).truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let latest = model.transcript.segments.last {
                 caption(japanese: latest.japanese, chinese: chinese(latest), subtitle: "最新稳定字幕")
                 if case .failed = latest.translation { Button("重试翻译") { model.retry(latest) }.buttonStyle(.bordered) }
                 if model.transcript.provisional.isEmpty { candidates(model.replies, source: model.replySource) }
                 Button("历史字幕（\(model.transcript.segments.count)/12）") { history = true }.buttonStyle(.bordered)
-            } else {
+            } else if model.transcript.provisional.isEmpty {
                 Text(model.phase == .running ? "等待日语语音…" : "准备资源后开始。") .font(.title3).foregroundStyle(.secondary)
             }
             if model.phase == .running {
@@ -231,11 +238,19 @@ struct DiagnosticsView: View {
                     LabeledContent("麦克风", value: model.permissionStatus)
                     Button("重新检查") { model.refreshResources() }.disabled(model.busy)
                 }
+                Section("本次日语出字") {
+                    let timing = model.transcript.timing
+                    LabeledContent("首批日语", value: timing.firstTextCount == 0 ? "未测量" : "\(timing.firstTextCount) 字")
+                    LabeledContent("首次出字估算", value: ms(timing.firstTextMS))
+                    LabeledContent("临时字幕更新", value: "\(timing.previewCount) 次")
+                    LabeledContent("最近两次临时更新间隔", value: ms(timing.lastPreviewGapMS))
+                    Text("首次出字从首段音频起点估算。更新间隔只统计同段内的文字变化，包含说话停顿。").font(.caption)
+                }
                 Section("最近一次耗时（非持久化）") {
-                    LabeledContent("识别延迟估算", value: ms(model.recognitionMS))
+                    LabeledContent("日语定稿延迟估算", value: ms(model.transcript.timing.finalLagMS))
                     LabeledContent("翻译", value: ms(model.translationMS))
                     LabeledContent("生成／选句", value: ms(model.generationMS))
-                    Text("识别延迟为采集开始后的单调时钟减去片段结束时间；包括缓冲与调度，非精确端到端测量。") .font(.caption)
+                    Text("定稿延迟从片段结束算起，包含音频缓冲与系统调度时间。").font(.caption)
                 }
                 Section("可恢复错误") {
                     Text(model.errorMessage ?? "音源／识别：无")

@@ -13,6 +13,7 @@ import CoreMedia
     @Published var authorized = false
     @Published var demoIndex = 1
     @Published var useModel = true
+    @Published var fastCaptions = true
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var audio = AudioSnapshot()
     @Published private(set) var transcript = Transcript()
@@ -25,7 +26,6 @@ import CoreMedia
     @Published private(set) var errorMessage: String?
     @Published private(set) var translationError: String?
     @Published private(set) var generationError: String?
-    @Published private(set) var recognitionMS: Double?
     @Published private(set) var translationMS: Double?
     @Published private(set) var generationMS: Double?
     @Published private(set) var preparingTranslation = false
@@ -66,7 +66,7 @@ import CoreMedia
             self.modelStatus = AppleReplies.status
             self.permissionStatus = Self.permissionDescription()
             do {
-                let module = try await SpeechResources.module()
+                let module = try await SpeechResources.module(fast: self.fastCaptions)
                 guard self.resourceID == id else { return }
                 let status = await AssetInventory.status(forModules: [module])
                 guard self.resourceID == id else { return }
@@ -163,10 +163,10 @@ import CoreMedia
     func start() {
         guard mode != .demo, authorized, !busy else { return }
         stopTextWork(); transcript.clear(); replies = []; replySource = "固定句库"
-        recognitionMS = nil; translationMS = nil; generationMS = nil
+        translationMS = nil; generationMS = nil
         errorMessage = nil; translationError = nil; generationError = nil
         let id = UUID(); runID = id; phase = .preparing
-        let chosenMode = mode, chosenKind = kind
+        let chosenMode = mode, chosenKind = kind, fast = fastCaptions
         if chosenMode == .live { _ = transcript.begin(id) }
         startTask = Task { [weak self] in
             guard let self else { return }
@@ -175,7 +175,7 @@ import CoreMedia
                 var module: SpeechTranscriber?
                 // Do not download implicitly while capturing. Resource preparation is explicit.
                 if chosenMode == .live {
-                    let speech = try await SpeechResources.module()
+                    let speech = try await SpeechResources.module(fast: fast)
                     let status = await AssetInventory.status(forModules: [speech])
                     guard self.runID == id else { return }
                     self.speechStatus = Self.describeSpeech(status)
@@ -239,8 +239,10 @@ import CoreMedia
     private func receive(_ event: RecognitionEvent) {
         guard runID == event.session, phase == .running, capture.isAccepting else { return }
         let before = transcript.segments.last.map { ($0.id, $0.revision) }
-        guard let token = transcript.accept(event) else { return }
-        if let start = captureStart { recognitionMS = max(0, (ProcessInfo.processInfo.systemUptime - start - Double(event.span.end)/1_000_000) * 1000) }
+        let elapsed = captureStart.map { ProcessInfo.processInfo.systemUptime - $0 }
+        // accept publishes provisional Japanese on every revision. Only finalized
+        // segments issue a work token for translation and suggested replies.
+        guard let token = transcript.accept(event, elapsed: elapsed) else { return }
         cancelRetiredTranslations()
         translate(token)
         if let latest = transcript.segments.last, before?.0 != latest.id || before?.1 != latest.revision {
@@ -322,7 +324,7 @@ import CoreMedia
     }
     func clear() {
         stop(); transcript.clear(); replies = []; replySource = "固定句库"
-        recognitionMS = nil; translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
+        translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
     }
     func background() {
         if phase != .idle || !translations.isEmpty { stop(reason: "应用进入后台，已停止。请手动重新开始。") }

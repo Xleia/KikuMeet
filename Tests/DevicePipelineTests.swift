@@ -1,11 +1,19 @@
 #if !SWIFT_PACKAGE
 import AVFoundation
+import Speech
 import Translation
 import XCTest
 @testable import Asakai
 
 // Uses synthetic PCM and injected resource results only. No microphone or downloads.
 final class DevicePipelineTests: XCTestCase {
+    func testFastCaptionsAreDefaultAndBothModesStreamPreviews() async {
+        let fast = await MainActor.run { MeetingModel().fastCaptions }
+        XCTAssertTrue(fast)
+        XCTAssertEqual(SpeechResources.reportingOptions(fast: fast), [.volatileResults, .fastResults])
+        XCTAssertEqual(SpeechResources.reportingOptions(fast: false), [.volatileResults])
+    }
+
     func testStereoMeterUsesBothChannelsAndSilenceFloor() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 100))

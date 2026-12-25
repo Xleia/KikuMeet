@@ -1,7 +1,7 @@
 // Change only if needed, and keep the same ID on future updates.
 ASAKAI_BUNDLE_ID = com.asakai.practice
 MARKETING_VERSION = 0.1.0
-CURRENT_PROJECT_VERSION = 2
+CURRENT_PROJECT_VERSION = 3
 IPHONEOS_DEPLOYMENT_TARGET = 26.0
 SWIFT_VERSION = 5.0
 SWIFT_STRICT_CONCURRENCY = complete

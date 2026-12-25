@@ -35,6 +35,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
     private var gate: CaptureGate?
     private var frames: AsyncStream<OwnedBuffer>.Continuation?
     private var worker: Task<Void, Never>?
+    private var meterTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
     nonisolated private static func identity(_ port: AVAudioSessionPortDescription) -> InputIdentity? {
@@ -85,7 +86,16 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             tapInstalled = true
             newEngine.prepare(); try newEngine.start()
             guard localGate.isOpen(), Self.matches(rule) else { throw AppFailure("启动时输入发生变化，已停止。") }
-            worker = Self.consume(stream, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, onLevel: onLevel, fail: fail)
+            // Only the visual meter can skip stale values. Never wait for SwiftUI
+            // on the path that feeds the speech analyzer.
+            let (levels, meter) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            meterTask = Task { @MainActor in
+                for await value in levels {
+                    guard !Task.isCancelled, localGate.isOpen() else { break }
+                    onLevel(value)
+                }
+            }
+            worker = Self.consume(stream, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, meter: meter, fail: fail)
             return AudioSnapshot(input: "\(port.portName) [\(port.portType.rawValue)]", rate: format.sampleRate, channels: Int(format.channelCount), level: -80)
         } catch { stop(); throw error }
     }
@@ -97,6 +107,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         engine?.stop(); engine = nil
         frames?.finish(); frames = nil
         worker?.cancel(); worker = nil
+        meterTask?.cancel(); meterTask = nil
         if activeSession {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             activeSession = false
@@ -134,8 +145,9 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             if case .dropped = continuation.yield(OwnedBuffer(value: copy)) { fail("音频处理积压，已停止以避免缺失字幕。") }
         }
     }
-    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, onLevel: @escaping @MainActor @Sendable (Double) -> Void, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
+    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, meter: AsyncStream<Double>.Continuation, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
         Task.detached(priority: .userInitiated) {
+            defer { meter.finish() }
             var converter: AVAudioConverter?
             var lastMeter = Date.distantPast
             for await frame in stream {
@@ -143,7 +155,8 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 guard matches(rule) else { fail("音源发生变化，已停止。"); break }
                 let buffer = frame.value
                 if Date().timeIntervalSince(lastMeter) >= 0.1 {
-                    lastMeter = Date(); await onLevel(level(buffer))
+                    lastMeter = Date()
+                    meter.yield(level(buffer))
                 }
                 guard let target = target.value, let input else { continue }
                 do {

@@ -27,10 +27,14 @@ struct AppleTranslation: TextTranslationService {
     }
 }
 @MainActor enum SpeechResources {
-    static func module() async throws -> SpeechTranscriber {
+    nonisolated static func reportingOptions(fast: Bool) -> Set<SpeechTranscriber.ReportingOption> {
+        fast ? [.volatileResults, .fastResults] : [.volatileResults]
+    }
+    static func module(fast: Bool) async throws -> SpeechTranscriber {
         guard SpeechTranscriber.isAvailable else { throw AppFailure("此设备不支持 SpeechTranscriber；不启用网络识别。") }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja-JP")) else { throw AppFailure("设备不支持 ja-JP 识别。检查系统版本与语言资源。") }
-        return SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange])
+        return SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                                 reportingOptions: reportingOptions(fast: fast), attributeOptions: [.audioTimeRange])
     }
     static func prepare(_ module: SpeechTranscriber) async throws {
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
