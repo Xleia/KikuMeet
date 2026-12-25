@@ -158,9 +158,9 @@ import CoreMedia
                     guard let compatible = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [speech]) else { throw AppFailure("没有兼容的识别音频格式。") }
                     guard self.runID == id else { return }
                     module = speech; format = compatible
-                    let status = await AppleTranslation.status()
+                    let translationState = await AppleTranslation.status()
                     guard self.runID == id else { return }
-                    self.translationStatus = Self.describeTranslation(status)
+                    self.translationStatus = Self.describeTranslation(translationState)
                     self.modelStatus = AppleReplies.status
                 }
                 // Permission is requested only for the explicit capture action, not demo or resource checks.
