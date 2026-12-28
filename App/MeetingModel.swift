@@ -33,6 +33,10 @@ import CoreMedia
     @Published private(set) var translationError: String?
     @Published private(set) var generationError: String?
     @Published private(set) var translationMS: Double?
+    @Published private(set) var translationLatency = LatencyWindow()
+    @Published private(set) var translationWait = LatencyWindow()
+    @Published private(set) var translationWork = TranslationWorkQueue()
+    private var enqueuedAt: [WorkToken: TimeInterval] = [:]
     @Published private(set) var generationMS: Double?
     @Published private(set) var preparingTranslation = false
     @Published private(set) var checkingResources = false
@@ -53,7 +57,7 @@ import CoreMedia
     private var resourceID: UUID?
     private var translationPrepID: UUID?
 
-    var busy: Bool { phase != .idle || checkingResources || preparingTranslation || !translations.isEmpty }
+    var busy: Bool { phase != .idle || checkingResources || preparingTranslation || !translationWork.isEmpty }
     var languageReady: Bool { speechStatus == "已安装" && translationStatus == "已安装" }
     var elapsed: TimeInterval {
         if let captureStart { return max(0, ProcessInfo.processInfo.systemUptime - captureStart) }
@@ -189,6 +193,7 @@ import CoreMedia
         guard mode != .demo, authorized, !busy else { return }
         stopTextWork(); transcript.clear(); replyPin.clear(); replies = []; replySource = "固定句库"
         meetingStartedAt = nil; stoppedDuration = 0; meetingID = UUID()
+        audio = AudioSnapshot(); translationLatency = LatencyWindow(); translationWait = LatencyWindow()
         translationMS = nil; generationMS = nil
         errorMessage = nil; translationError = nil; generationError = nil
         let id = UUID(); runID = id; phase = .preparing
@@ -246,9 +251,9 @@ import CoreMedia
                     guard self.runID == id, !Task.isCancelled else { await localAnalyzer.cancelAndFinishNow(); return }
                 }
                 guard self.runID == id, !Task.isCancelled else { return }
-                self.audio = try self.capture.start(kind: chosenKind, target: format, input: self.inputs, onLevel: { [weak self] level in
+                self.audio = try self.capture.start(kind: chosenKind, target: format, input: self.inputs, onMetrics: { [weak self] metrics in
                     guard let self, self.runID == id, self.capture.isAccepting else { return }
-                    self.audio.level = level
+                    self.audio.metrics = metrics
                 }, onFailure: { [weak self] reason in
                     guard let self, self.runID == id else { return }
                     self.stop(reason: reason)
@@ -298,16 +303,16 @@ import CoreMedia
     }
     private func schedulePreviewIfIdle() {
         guard quickChinese, phase == .running, capture.isAccepting,
-              translationStatus == "已安装", translations.isEmpty, previewTask == nil,
+              translationStatus == "已安装", translationWork.isEmpty, previewTask == nil,
               let token = previewTranslation.token, token.session == runID,
               !previewTranslation.attempted else { return }
         previewTask = Task { [weak self] in
             guard let self else { return }
             defer { self.previewTask = nil; self.schedulePreviewIfIdle() }
             do {
-                try await Task.sleep(nanoseconds: 500_000_000)
+                try await Task.sleep(nanoseconds: 350_000_000)
                 guard !Task.isCancelled, self.phase == .running, self.capture.isAccepting,
-                      self.runID == token.session, self.translations.isEmpty,
+                      self.runID == token.session, self.translationWork.isEmpty,
                       self.previewTranslation.begin(token) else { return }
                 let output = try await self.translator.translate(token.japanese)
                 guard !Task.isCancelled, self.phase == .running, self.capture.isAccepting,
@@ -319,25 +324,55 @@ import CoreMedia
         }
     }
     private func cancelRetiredTranslations() {
-        for key in Array(translations.keys) where !transcript.matches(key) { translations.removeValue(forKey: key)?.cancel() }
+        let snapshot = transcript
+        translationWork.discardPending(keeping: { snapshot.matches($0) })
+        for key in Array(enqueuedAt.keys) where !snapshot.matches(key) { enqueuedAt.removeValue(forKey: key) }
+        for (key, task) in translations where !snapshot.matches(key) {
+            // Keep the slot occupied until SDK cancellation actually completes.
+            task.cancel()
+        }
     }
     private func translate(_ token: WorkToken) {
-        guard translations[token] == nil, let row = transcript.row(for: token) else { return }
-        let text = row.japanese
-        cancelPreview() // final translations always take precedence over speculation
-        translations[token] = Task { [weak self] in
-            guard let self else { return }
-            defer { self.translations.removeValue(forKey: token); self.syncPreview() }
-            let started = ProcessInfo.processInfo.systemUptime
-            do {
-                let translated = try await self.translator.translate(text)
-                guard !Task.isCancelled, (self.phase != .running || self.capture.isAccepting), self.transcript.complete(token, .translated(translated)) else { return }
-                self.translationMS = (ProcessInfo.processInfo.systemUptime-started)*1000
-                self.translationStatus = "已安装"; self.translationError = nil
-            } catch {
-                guard !Task.isCancelled, (self.phase != .running || self.capture.isAccepting), self.transcript.complete(token, .failed(error.localizedDescription)) else { return }
-                self.translationMS = (ProcessInfo.processInfo.systemUptime-started)*1000
-                self.translationError = error.localizedDescription
+        guard transcript.row(for: token) != nil, translationWork.enqueue(token) else { return }
+        enqueuedAt[token] = ProcessInfo.processInfo.systemUptime
+        cancelPreview()
+        drainFinalTranslations()
+    }
+    private func drainFinalTranslations() {
+        guard phase != .preparing, phase != .stopping,
+              phase != .running || capture.isAccepting else { return }
+        while let token = translationWork.next() {
+            guard let row = transcript.row(for: token) else {
+                translationWork.finish(token); enqueuedAt.removeValue(forKey: token); continue
+            }
+            let text = row.japanese
+            let queuedAt = enqueuedAt.removeValue(forKey: token) ?? ProcessInfo.processInfo.systemUptime
+            translations[token] = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.translations.removeValue(forKey: token)
+                    self.translationWork.finish(token)
+                    self.drainFinalTranslations()
+                    self.syncPreview()
+                }
+                guard !Task.isCancelled, self.transcript.matches(token),
+                      self.phase != .running || self.capture.isAccepting else { return }
+                let started = ProcessInfo.processInfo.systemUptime
+                self.translationWait.add(max(0, started - queuedAt) * 1000)
+                do {
+                    let translated = try await self.translator.translate(text)
+                    guard !Task.isCancelled, (self.phase != .running || self.capture.isAccepting),
+                          self.transcript.complete(token, .translated(translated)) else { return }
+                    let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                    self.translationMS = ms
+                    self.translationLatency.add(ms)
+                    self.translationStatus = "已安装"; self.translationError = nil
+                } catch {
+                    guard !Task.isCancelled, (self.phase != .running || self.capture.isAccepting),
+                          self.transcript.complete(token, .failed(error.localizedDescription)) else { return }
+                    self.translationMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                    self.translationError = error.localizedDescription
+                }
             }
         }
     }
@@ -374,7 +409,8 @@ import CoreMedia
     private func stopTextWork() {
         cancelPreview()
         transcript.stop()
-        for task in translations.values { task.cancel() }; translations.removeAll()
+        translationWork.clearPending(); enqueuedAt.removeAll()
+        for task in translations.values { task.cancel() }
         generationTask?.cancel(); generationTask = nil
     }
     func stop(reason: String? = nil) {
@@ -384,7 +420,7 @@ import CoreMedia
         if checkingResources { resourceID = nil; resourceTask?.cancel(); resourceTask = nil; checkingResources = false; speechStatus = "检查／准备已取消，请重新检查" }
         cancelTranslationPreparation()
         // Close the audio gate first and invalidate every recognition / translation token.
-        capture.stop(); audio = AudioSnapshot(); stopTextWork()
+        capture.stop(); stopTextWork() // Keep the last scalar input report for diagnostics.
         startTask?.cancel(); startTask = nil; resultTask?.cancel(); resultTask = nil
         inputs?.finish(); inputs = nil
         if let old = analyzer {
@@ -399,10 +435,11 @@ import CoreMedia
     func clear() {
         stop(); transcript.clear(); replyPin.clear(); replies = []; replySource = "固定句库"
         meetingStartedAt = nil; stoppedDuration = 0; meetingID = UUID()
+        audio = AudioSnapshot(); translationLatency = LatencyWindow(); translationWait = LatencyWindow()
         translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
     }
     func background() {
-        if phase != .idle || !translations.isEmpty { stop(reason: "应用进入后台，已停止。请手动重新开始。") }
+        if phase != .idle || !translationWork.isEmpty { stop(reason: "应用进入后台，已停止。请手动重新开始。") }
         resourceID = nil; resourceTask?.cancel(); resourceTask = nil; checkingResources = false
         cancelTranslationPreparation()
         authorized = false

@@ -10,6 +10,11 @@ import UIKit
 private let appName = "KikuMeet 会议助手"
 private let accent = Color(red: 0.15, green: 0.39, blue: 0.92)
 private enum Page: String, Hashable { case home, meeting, settings }
+private enum CaptionLanguage: String, CaseIterable, Hashable {
+    case both = "双语", japanese = "仅日语", chinese = "仅中文"
+    var showsJapanese: Bool { self != .chinese }
+    var showsChinese: Bool { self != .japanese }
+}
 private enum Tool: String, Identifiable {
     case quick, resources, history, glossary, meter, demo, diagnostics
     var id: String { rawValue }
@@ -71,7 +76,10 @@ struct MeetingView: View {
     @AppStorage("v021.zhSize") private var zhSize = 2
     @AppStorage("v021.replySize") private var replySize = 1
     @AppStorage("v021.appearance") private var appearance = "system"
+    @AppStorage("v022.captionLanguage") private var captionLanguage: CaptionLanguage = .both
+    @AppStorage("v022.customGlossary") private var customGlossary = Data()
 
+    private var localTerms: [GlossaryEntry] { ITGlossary.decode(customGlossary) }
     private var scheme: ColorScheme? { appearance == "dark" ? .dark : appearance == "light" ? .light : nil }
     private var active: Bool { model.phase != .idle }
     private var hasHistory: Bool { !model.transcript.segments.isEmpty }
@@ -222,23 +230,38 @@ struct MeetingView: View {
             }
         }.disabled(model.busy)
     }
+    private var phaseLabel: some View {
+        HStack(spacing: 4) {
+            Circle().fill(model.phase == .running ? Color.green : Color.secondary).frame(width: 7, height: 7)
+            Text(model.phase.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
     private func header(_ wide: Bool) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(wide ? appName : "实时会议").font(wide ? .headline : .title2.bold()).lineLimit(1).minimumScaleFactor(0.65)
-                HStack(spacing: 5) {
-                    Circle().fill(model.phase == .running ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                    Text(model.phase.rawValue).font(.caption).foregroundStyle(.secondary)
-                    if !wide && model.phase == .running { Text("· \(model.kind.rawValue)").font(.caption).foregroundStyle(.secondary) }
+        HStack(spacing: 9) {
+            if wide {
+                Text(appName).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                phaseLabel
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("实时会议").font(.title2.bold()).lineLimit(1)
+                    HStack(spacing: 5) {
+                        phaseLabel
+                        if model.phase == .running { Text("· \(model.kind.rawValue)").font(.caption).foregroundStyle(.secondary) }
+                    }
                 }
             }
             Spacer(minLength: 4)
             TimelineView(.periodic(from: .now, by: 1)) { _ in
-                Text(clockText(model.elapsed)).font(.subheadline.monospacedDigit())
+                Text(clockText(model.elapsed)).font(.subheadline.monospacedDigit()).lineLimit(1)
             }
-            if !wide { Button { tool = .history } label: { Image(systemName: "clock.arrow.circlepath") }.accessibilityLabel("全部历史") }
-            if active { stopButton } else { Button("开始") { requestStart() }.buttonStyle(.borderedProminent).disabled(!canStart) }
-        }.padding(.horizontal, 12).padding(.vertical, 7).background(Color(uiColor: .secondarySystemGroupedBackground))
+            if !wide {
+                Button { tool = .history } label: { Image(systemName: "clock.arrow.circlepath") }
+                    .accessibilityLabel("全部历史")
+            }
+            if active { stopButton }
+            else { Button("开始") { requestStart() }.buttonStyle(.borderedProminent).disabled(!canStart) }
+        }.padding(.horizontal, 10).padding(.vertical, wide ? 4 : 7)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
     }
     @ViewBuilder private var errors: some View {
         if let error = model.errorMessage { Text(error).font(.caption).foregroundStyle(.orange).padding(.horizontal, 10) }
@@ -255,8 +278,8 @@ struct MeetingView: View {
                     if model.transcript.provisional.isEmpty, let previous = model.transcript.segments.dropLast().last {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("上一句").font(.caption)
-                            Text(previous.japanese).font(.subheadline)
-                            Text(chinese(previous)).font(.subheadline)
+                            if captionLanguage.showsJapanese { Text(previous.japanese).font(.subheadline) }
+                            if captionLanguage.showsChinese { Text(chinese(previous)).font(.subheadline) }
                         }.foregroundStyle(.secondary).panel(12)
                     }
                     captions
@@ -276,86 +299,130 @@ struct MeetingView: View {
     private func landscape(width: CGFloat) -> some View {
         VStack(spacing: 0) {
             header(true); errors; Divider()
-            HStack(alignment: .top, spacing: 8) {
-                HistoryFeed(model: model, jpSize: max(0,jpSize-1), zhSize: max(0,zhSize-1), follow: $follow)
-                    .frame(width: max(1,width*0.43-8))
-                Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 9) {
-                        captions
-                        if showReplies { replies }
-                    }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(maxWidth: .infinity)
-            }.padding(.horizontal, 4).padding(.bottom, 4)
+            HStack(alignment: .top, spacing: 6) {
+                HistoryFeed(model: model, jpSize: max(0,jpSize-1), zhSize: max(0,zhSize-1),
+                            language: captionLanguage, compact: true, follow: $follow)
+                    .frame(width: max(1,width*0.35-5))
+                GeometryReader { geo in
+                    let hasReply = showReplies && model.visibleReply != nil
+                    let available = max(1, geo.size.height - (hasReply ? 6 : 0))
+                    VStack(spacing: 6) {
+                        ScrollView { captionContent(compact: true) }
+                            .frame(height: hasReply ? max(1, available*0.43) : available)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                        if hasReply {
+                            // The answer gets its own viewport. Long captions never push it off-screen.
+                            ScrollView { replyContent(compact: true) }
+                                .frame(maxHeight: .infinity)
+                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+                }
+            }.padding(.horizontal, 3).padding(.vertical, 4)
         }
     }
-    private var captions: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var captions: some View { captionContent(compact: false) }
+    private func captionContent(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 4 : 8) {
             if !model.transcript.provisional.isEmpty {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("当前日语 · 听写中，可能修正").font(.caption.bold()).foregroundStyle(.secondary)
-                    SizedCaption(text: model.transcript.provisional, level: jpSize, weight: .semibold)
-                    if model.quickChinese {
-                        Divider()
-                        Text("临时中文 · 非正式译文，可能遗漏否定").font(.caption.bold()).foregroundStyle(.orange)
-                        if let text = model.previewTranslation.chinese { SizedCaption(text: text, level: zhSize).foregroundStyle(.orange) }
-                        else { Text("等待稳定…").font(.caption).foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: compact ? 4 : 7) {
+                    Text("听写中 · 可能修正").font(.caption.bold()).foregroundStyle(.secondary)
+                    if captionLanguage.showsJapanese {
+                        SizedCaption(text: model.transcript.provisional, level: jpSize, weight: .semibold)
                     }
-                }.panel()
+                    if captionLanguage.showsChinese {
+                        if model.quickChinese, let text = model.previewTranslation.chinese {
+                            Text("临时中文 · 可能遗漏否定").font(.caption2.bold()).foregroundStyle(.orange)
+                            SizedCaption(text: text, level: zhSize).foregroundStyle(.orange)
+                        } else if !captionLanguage.showsJapanese {
+                            Text("等待中文翻译…").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .panel(compact ? 8 : 14)
             }
             if let latest = model.transcript.segments.last {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: compact ? 4 : 8) {
                     HStack {
-                        Text(model.transcript.provisional.isEmpty ? "当前日语" : "最新定稿日语").font(.caption.bold()).foregroundStyle(accent)
-                        Spacer(); Text("已定稿").font(.caption).foregroundStyle(.secondary)
+                        Text(model.transcript.provisional.isEmpty ? (compact ? "当前字幕" : "当前日语") : "最新定稿字幕")
+                            .font(.caption.bold()).foregroundStyle(accent)
+                        Spacer()
+                        Text("已定稿").font(.caption2).foregroundStyle(.secondary)
                     }
-                    SizedCaption(text: latest.japanese, level: jpSize, weight: .semibold)
-                    Divider()
-                    Text("中文翻译").font(.caption.bold()).foregroundStyle(.secondary)
-                    SizedCaption(text: chinese(latest), level: zhSize, weight: .medium)
-                    if case .failed(let error) = latest.translation {
-                        Text(error).font(.caption).foregroundStyle(.orange)
-                        Button("重试翻译") { model.retry(latest) }
+                    if captionLanguage.showsJapanese {
+                        SizedCaption(text: latest.japanese, level: jpSize, weight: .semibold)
                     }
-                }.panel()
+                    if captionLanguage.showsChinese {
+                        if captionLanguage.showsJapanese { Divider() }
+                        if !compact { Text("中文翻译").font(.caption.bold()).foregroundStyle(.secondary) }
+                        SizedCaption(text: chinese(latest), level: zhSize, weight: .medium)
+                        if case .failed(let error) = latest.translation {
+                            Text(error).font(.caption).foregroundStyle(.orange)
+                            Button("重试翻译") { model.retry(latest) }.font(.caption)
+                        }
+                    }
+                }.panel(compact ? 8 : 14)
             } else if model.transcript.provisional.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(active ? "等待日语语音…" : "开始会议后显示双语字幕").font(.title3)
-                    Text(active ? "识别中的日语会先显示。" : "旋转只切换界面，不会自动收音。").font(.caption).foregroundStyle(.secondary)
-                }.panel()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(active ? "等待日语语音…" : "开始会议后显示字幕").font(.title3)
+                    Text(active ? "识别中的日语会先显示。" : "旋转只切换界面，不会自动收音。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.panel(compact ? 8 : 14)
             }
-        }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    private var replies: some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private var replies: some View { replyContent(compact: false) }
+    private func replyContent(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 5 : 9) {
             HStack {
-                Text("建议回答").font(.headline); Spacer()
+                Text("建议回答").font(compact ? .subheadline.weight(.semibold) : .headline)
+                Spacer()
                 if model.visibleReply != nil {
                     Button { model.toggleReplyPin() } label: {
-                        Label(model.replyPin.snapshot == nil ? "锁定" : "解除锁定", systemImage: model.replyPin.snapshot == nil ? "pin" : "lock.fill").font(.caption)
-                    }.buttonStyle(.bordered)
+                        Label(model.replyPin.snapshot == nil ? "锁定" : "解除锁定",
+                              systemImage: model.replyPin.snapshot == nil ? "pin" : "lock.fill").font(.caption)
+                    }.buttonStyle(.bordered).controlSize(compact ? .small : .regular)
                 }
             }
             if let reply = model.visibleReply {
-                Text(model.replyPin.snapshot == nil ? "对应问题" : "已锁定的原问题").font(.caption).foregroundStyle(.secondary)
-                Text(reply.question).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
-                Picker("回答类型", selection: $tone) {
-                    Text("待确认").tag(ReplyKind.confirm); Text("肯定").tag(ReplyKind.yes); Text("婉拒").tag(ReplyKind.no)
-                }.pickerStyle(.segmented)
+                // Omit repeated questions only when the corresponding Japanese caption is actually visible.
+                if !compact || !captionLanguage.showsJapanese || !model.transcript.provisional.isEmpty || reply.rowID != model.transcript.segments.last?.id {
+                    Text(model.replyPin.snapshot == nil ? "对应问题" : "已锁定的原问题")
+                        .font(.caption2).foregroundStyle(.secondary)
+                    Text(reply.question).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                HStack(spacing: 3) {
+                    ForEach(ReplyKind.allCases, id: \.self) { kind in
+                        Button {
+                            tone = kind
+                        } label: {
+                            Text(kind == .confirm ? "待确认" : kind == .yes ? "肯定" : "婉拒")
+                                .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
+                                .padding(.vertical, compact ? 4 : 7)
+                                .foregroundStyle(tone == kind ? Color.white : Color.primary)
+                                .background(tone == kind ? accent : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
+                        }.buttonStyle(.plain).accessibilityAddTraits(tone == kind ? .isSelected : [])
+                    }
+                }
                 if let selected = reply.replies.first(where: { $0.kind == tone }) ?? reply.replies.first {
-                    VStack(alignment: .leading, spacing: 7) {
+                    VStack(alignment: .leading, spacing: compact ? 4 : 7) {
                         SizedCaption(text: selected.japanese, level: replySize, weight: .semibold)
-                        Text(selected.reading).font(.caption).foregroundStyle(.secondary)
-                        Divider(); Text(selected.chinese).font(.subheadline)
-                    }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-                    Text(tone == .confirm ? "事实不明时优先使用待确认回答。" : "仅在实际情况成立时照读。").font(.caption).foregroundStyle(.secondary)
+                        Text(selected.reading).font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
+                        Divider()
+                        Text(selected.chinese).font(compact ? .footnote : .subheadline)
+                    }.padding(compact ? 7 : 10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                    if !compact || tone != .confirm {
+                        Text(tone == .confirm ? "事实不明时优先使用待确认回答。" : "仅在实际情况成立时照读。")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
             } else { Text("等待已定稿的提问或请求…").font(.subheadline).foregroundStyle(.secondary) }
-        }.panel()
+        }.panel(compact ? 8 : 14)
     }
     @ViewBuilder private var terms: some View {
         let text = model.transcript.provisional.isEmpty ? (model.transcript.segments.last?.japanese ?? "") : model.transcript.provisional
-        let entries = ITGlossary.matches(in: text)
+        let entries = ITGlossary.matches(in: text, custom: localTerms)
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
                 Text("IT 术语提示").font(.headline)
@@ -377,7 +444,10 @@ struct MeetingView: View {
                     SizePicker(title: "中文字号", value: $zhSize)
                     SizePicker(title: "回答字号", value: $replySize)
                     appearancePicker
-                    LabeledContent("横屏布局", value: "自动双栏字幕")
+                    Picker("字幕语言", selection: $captionLanguage) {
+                        ForEach(CaptionLanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    LabeledContent("横屏布局", value: "历史 35% / 主区 65%")
                 }
                 Section("字幕速度") { speedControls }
                 Section("回答助手") {
@@ -412,6 +482,9 @@ struct MeetingView: View {
                     Toggle("显示 IT 术语（竖屏）", isOn: $showTerms)
                 }
                 Section("显示效果") {
+                    Picker("字幕语言", selection: $captionLanguage) {
+                        ForEach(CaptionLanguage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
                     SizePicker(title: "双语字号", value: Binding(get: { jpSize }, set: { jpSize = $0; zhSize = $0 }))
                     appearancePicker
                     SizedCaption(text: "おはようございます。", level: jpSize)
@@ -425,8 +498,8 @@ struct MeetingView: View {
         switch item {
         case .quick: quick
         case .resources: Resources(model: model)
-        case .history: HistorySheet(model: model, jpSize: jpSize, zhSize: zhSize)
-        case .glossary: GlossaryView()
+        case .history: HistorySheet(model: model, jpSize: jpSize, zhSize: zhSize, language: captionLanguage)
+        case .glossary: GlossaryView(data: $customGlossary)
         case .diagnostics: DiagnosticsView(model: model)
         case .meter: MeterTool(initial: model.kind)
         case .demo: DemoTool()
@@ -438,45 +511,76 @@ private struct HistoryFeed: View {
     @ObservedObject var model: MeetingModel
     let jpSize: Int
     let zhSize: Int
+    let language: CaptionLanguage
+    var compact = false
     @Binding var follow: HistoryFollowState
     @State private var position = ScrollPosition(idType: UUID.self)
+    @State private var userMoving = false
+    private func bottomDistance(_ geometry: ScrollGeometry) -> Double {
+        Double(max(0, geometry.contentSize.height - geometry.visibleRect.maxY))
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: compact ? 3 : 6) {
             HStack {
-                Text("历史字幕").font(.headline); Spacer()
+                Text("历史字幕").font(compact ? .subheadline.weight(.semibold) : .headline)
+                Spacer()
                 Text("\(model.transcript.segments.count) 条").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }.padding(.horizontal, 8).padding(.top, 8)
+            }.padding(.horizontal, 7).padding(.top, compact ? 5 : 8)
             Divider()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 7) {
+                LazyVStack(alignment: .leading, spacing: compact ? 3 : 7) {
                     ForEach(model.transcript.segments) { row in
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: compact ? 2 : 5) {
                             Text(clockText(Double(row.span.start)/1_000_000)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            SizedCaption(text: row.japanese, level: jpSize, weight: .medium)
-                            SizedCaption(text: chinese(row), level: zhSize).foregroundStyle(.secondary)
-                            if case .failed = row.translation { Button("重试") { model.retry(row) }.font(.caption) }
-                        }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(row.id == model.transcript.segments.last?.id ? accent.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                            if language.showsJapanese {
+                                SizedCaption(text: row.japanese, level: jpSize, weight: .medium)
+                            }
+                            if language.showsChinese {
+                                SizedCaption(text: chinese(row), level: zhSize).foregroundStyle(.secondary)
+                                if case .failed = row.translation { Button("重试") { model.retry(row) }.font(.caption2) }
+                            }
+                        }.padding(compact ? 5 : 8).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(row.id == model.transcript.segments.last?.id ? accent.opacity(0.09) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 7))
                             .id(row.id)
                         Divider()
                     }
-                    if model.transcript.segments.isEmpty { Text("本场的定稿字幕会依次显示在这里。").font(.caption).padding(8) }
-                }.scrollTargetLayout().padding(.horizontal, 6)
-            }.scrollPosition($position, anchor: .top)
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting || phase == .decelerating { follow.userScrolled() }
+                    if model.transcript.segments.isEmpty {
+                        Text("本场的定稿字幕会依次显示在这里。").font(.caption).padding(7)
+                    }
+                }.scrollTargetLayout().padding(.horizontal, 4)
+            }
+            .scrollPosition($position, anchor: .top)
+            .onScrollGeometryChange(for: Bool.self, of: { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY > 24
+            }, action: { _, away in
+                if userMoving && away { follow.userMoved(distanceFromBottom: 25) }
+            })
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .interacting || phase == .decelerating {
+                    userMoving = true
+                    follow.userMoved(distanceFromBottom: bottomDistance(context.geometry))
+                } else if phase == .idle && userMoving {
+                    follow.userMoved(distanceFromBottom: bottomDistance(context.geometry))
+                    userMoving = false
+                    if follow.following { position.scrollTo(edge: .bottom) }
                 }
-                .onAppear { if follow.following { position.scrollTo(edge: .bottom) } }
-                .onChange(of: model.transcript.segments.last) { _, _ in if follow.following { position.scrollTo(edge: .bottom) } }
-                .onChange(of: model.meetingID) { _, _ in follow.reset(); position.scrollTo(edge: .bottom) }
+            }
+            .onAppear { if follow.following { position.scrollTo(edge: .bottom) } }
+            .onChange(of: model.transcript.segments.last) { _, _ in
+                if follow.following && !userMoving { position.scrollTo(edge: .bottom) }
+            }
+            .onChange(of: model.meetingID) { _, _ in
+                userMoving = false; follow.reset(); position.scrollTo(edge: .bottom)
+            }
             Divider()
             HStack {
-                Text(follow.following ? "自动跟随" : "正在回看").font(.caption).foregroundStyle(.secondary)
+                Text(follow.following ? "自动跟随" : "正在回看").font(.caption2).foregroundStyle(.secondary)
                 Spacer()
-                Button { follow.goToLatest(); position.scrollTo(edge: .bottom) } label: {
-                    Label("回到最新", systemImage: "arrow.down.to.line").font(.caption)
-                }.buttonStyle(.bordered)
-            }.padding(.horizontal, 8).padding(.bottom, 6)
+                Button { userMoving = false; follow.goToLatest(); position.scrollTo(edge: .bottom) } label: {
+                    Label("回到最新", systemImage: "arrow.down.to.line").font(.caption2)
+                }.buttonStyle(.bordered).controlSize(.small)
+            }.padding(.horizontal, 6).padding(.bottom, compact ? 3 : 6)
         }.background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 }
@@ -484,11 +588,12 @@ private struct HistorySheet: View {
     @ObservedObject var model: MeetingModel
     let jpSize: Int
     let zhSize: Int
+    let language: CaptionLanguage
     @State private var follow = HistoryFollowState()
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            HistoryFeed(model: model, jpSize: jpSize, zhSize: zhSize, follow: $follow).padding(8)
+            HistoryFeed(model: model, jpSize: jpSize, zhSize: zhSize, language: language, follow: $follow).padding(8)
                 .navigationTitle("本场全部历史").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
         }
@@ -548,11 +653,19 @@ private struct MeterTool: View {
                     if meter.phase == .idle { Button("开始音源测试") { meter.start() }.disabled(!meter.authorized || meter.busy) }
                     else { Button("停止", role: .destructive) { meter.stop() } }
                 }
-                Section("实际输入") {
+                Section("最近实际输入") {
                     Text(meter.audio.input)
+                    if meter.phase == .idle { Text("已停止，显示本次最后一次采样。").font(.caption).foregroundStyle(.secondary) }
                     Text("\(Int(meter.audio.rate)) Hz · \(meter.audio.channels) 声道")
                     ProgressView(value: max(0,min(1,(meter.audio.level+80)/80)))
                     Text("\(meter.audio.level, specifier: "%.1f") dBFS · RMS")
+                    Text("峰值 \(meter.audio.metrics.peakDB, specifier: "%.1f") dBFS")
+                    if meter.audio.metrics.quietSeconds >= 3 {
+                        Text("持续低电平，请检查音源和电脑音量。").foregroundStyle(.orange).font(.caption)
+                    }
+                    if meter.audio.metrics.peakDB >= -1 && meter.audio.metrics.sampledAt != nil {
+                        Text("采样峰值接近上限，请降低输出音量。").foregroundStyle(.orange).font(.caption)
+                    }
                     Text("只测音量，不识别、不保存音频。").font(.caption)
                 }
                 if let error = meter.errorMessage { Text(error).foregroundStyle(.orange) }
@@ -599,6 +712,14 @@ struct DiagnosticsView: View {
     @ObservedObject var model: MeetingModel
     @Environment(\.dismiss) private var dismiss
     private func ms(_ value: Double?) -> String { value.map { String(format: "%.0f ms", $0) } ?? "未测量" }
+    @ViewBuilder private func latencyRows(_ title: String, window: LatencyWindow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text("平均 \(ms(window.mean)) · P50 \(ms(window.percentile(0.50))) · P95 \(ms(window.percentile(0.95))")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("最近 \(window.samples.count) / 累计 \(window.totalCount) 次").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -623,6 +744,34 @@ struct DiagnosticsView: View {
                     LabeledContent("生成／选句", value: ms(model.generationMS))
                     Text("定稿延迟从片段结束算起，包含音频缓冲与系统调度时间。").font(.caption)
                 }
+                Section("音频与识别流") {
+                    let metrics = model.audio.metrics
+                    let events = model.transcript.events
+                    LabeledContent("最近实际输入", value: model.audio.input)
+                    LabeledContent("已处理输入", value: String(format: "%.1f s", metrics.inputSeconds))
+                    LabeledContent("已送入识别器", value: String(format: "%.1f s", metrics.submittedSeconds))
+                    LabeledContent("输入缓冲块", value: "\(metrics.buffers)")
+                    LabeledContent("RMS / 采样峰值", value: String(format: "%.0f / %.0f dBFS", metrics.rmsDB, metrics.peakDB))
+                    LabeledContent("接近满幅的采样次数", value: "\(metrics.nearClipSamples)")
+                    LabeledContent("最近连续低电平", value: String(format: "%.1f s", metrics.quietSeconds))
+                    LabeledContent("临时结果回调", value: "\(events.volatileCallbacks)")
+                    LabeledContent("定稿回调 / 接纳", value: "\(events.finalCallbacks) / \(events.acceptedFinals)")
+                    LabeledContent("历史行数", value: "\(model.transcript.segments.count)")
+                    LabeledContent("结果最晚音频位置", value: String(format: "%.1f s", events.latestAudioEnd))
+                    LabeledContent("末次结果到达时间", value: events.latestCallbackAt.map { String(format: "%.1f s", $0) } ?? "未收到")
+                    LabeledContent("待翻译 / 执行中", value: "\(model.translationWork.pending.count) / \(model.translationWork.inFlight.count)")
+                    if model.translationWork.pending.count >= 8 { Text("正式译文正在排队；原日语已保留。").foregroundStyle(.orange).font(.caption) }
+                    if metrics.quietSeconds >= 3 { Text("检测到持续低电平；检查接线、音量或是否存在真实静音。").foregroundStyle(.orange).font(.caption) }
+                    if metrics.nearClipSamples > 0 { Text("曾采样到接近满幅的峰值；可能过载，适当降低输出音量。").foregroundStyle(.orange).font(.caption) }
+                    Text("音频数据为最近一次约 100 ms 间隔的采样汇总；峰值可能漏掉瞬时尖峰。识别回调只统计有效时间范围，定稿接纳包含修订；差值不等同于丢句，静音也会产生时间差。").font(.caption)
+                }
+                Section("近 256 次延迟统计") {
+                    latencyRows("日语定稿", window: model.transcript.timing.finalLatency)
+                    latencyRows("临时更新间隔", window: model.transcript.timing.previewIntervals)
+                    latencyRows("中文翻译", window: model.translationLatency)
+                    latencyRows("翻译排队", window: model.translationWait)
+                    Text("P50 为中位附近，P95 为高延迟分位；仅统计已测量样本，非实际屏幕渲染耗时。").font(.caption)
+                }
                 Section("可恢复错误") {
                     Text(model.errorMessage ?? "音源／识别：无")
                     Text(model.translationError ?? "翻译：无")
@@ -634,23 +783,115 @@ struct DiagnosticsView: View {
     }
 }
 
-struct GlossaryView: View {
+private struct GlossaryDraft: Identifiable {
+    let id = UUID()
+    let original: String?
+    let entry: GlossaryEntry
+}
+private struct GlossaryView: View {
+    @Binding var data: Data
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var draft: GlossaryDraft?
+    private var custom: [GlossaryEntry] { ITGlossary.decode(data) }
+    private func matching(_ items: [GlossaryEntry]) -> [GlossaryEntry] {
+        items.filter { query.isEmpty || $0.term.localizedCaseInsensitiveContains(query) ||
+            $0.reading.localizedCaseInsensitiveContains(query) || $0.meaning.localizedCaseInsensitiveContains(query) }
+    }
+    private func store(_ entries: [GlossaryEntry]) -> String? {
+        guard let encoded = ITGlossary.encode(entries) else { return "保存失败，请重试。" }
+        data = encoded; return nil
+    }
+    private func save(_ entry: GlossaryEntry, original: String?) -> String? {
+        guard let normalized = ITGlossary.normalized(entry) else {
+            return "请输入有效术语及中文释义（术语最多 80 字、释义 240 字）。"
+        }
+        var entries = custom.filter { $0.term != original }
+        guard !entries.contains(where: { $0.term == normalized.term }) else { return "已存在同名自定义词条，请编辑原词条。" }
+        guard entries.count < 100 else { return "最多保存 100 条自定义术语。" }
+        entries.append(normalized)
+        return store(entries)
+    }
+    private func row(_ entry: GlossaryEntry) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(entry.term).font(.headline).foregroundStyle(.primary)
+            if !entry.reading.isEmpty { Text(entry.reading).font(.caption).foregroundStyle(.secondary) }
+            Text(entry.meaning).foregroundStyle(.primary)
+        }
+    }
     var body: some View {
         NavigationStack {
-            List(ITGlossary.entries.filter {
-                query.isEmpty || $0.term.contains(query) || $0.reading.contains(query) || $0.meaning.contains(query)
-            }) { entry in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.term).font(.headline)
-                    Text(entry.reading).font(.caption).foregroundStyle(.secondary)
-                    Text(entry.meaning)
+            List {
+                Section("自定义术语（\(custom.count)/100）") {
+                    if custom.isEmpty { Text("点右上角 + 添加已获准保存的术语。").font(.footnote).foregroundStyle(.secondary) }
+                    ForEach(matching(custom)) { entry in
+                        Button {
+                            draft = .init(original: entry.term, entry: entry)
+                        } label: { row(entry) }.buttonStyle(.plain)
+                            .swipeActions {
+                                Button("删除", role: .destructive) {
+                                    _ = store(custom.filter { $0.term != entry.term })
+                                }
+                            }
+                    }
                 }
-            }
-            .navigationTitle("IT 术语词库")
-            .searchable(text: $query, prompt: "日语／假名／中文")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+                Section("内置词库") {
+                    let customNames = Set(custom.map(\.term))
+                    ForEach(matching(ITGlossary.entries.filter { !customNames.contains($0.term) })) { entry in
+                        Button {
+                            draft = .init(original: nil, entry: entry)
+                        } label: { row(entry) }.buttonStyle(.plain)
+                    }
+                }
+                Section {
+                    Text("点击内置术语可添加自定义释义。同名自定义词条优先，删除后恢复内置释义。术语仅供本地释义提示，不改变原始识别或正式译文，不训练 Apple 语音模型。只添加获准保存的通用词汇；不要输入客户机密。").font(.footnote)
+                }
+            }.navigationTitle("IT 术语词库")
+                .searchable(text: $query, prompt: "日语／假名／中文")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            draft = .init(original: nil, entry: .init(term: "", reading: "", meaning: ""))
+                        } label: { Image(systemName: "plus") }.accessibilityLabel("添加术语")
+                    }
+                }
+                .sheet(item: $draft) { item in
+                    GlossaryEditor(draft: item) { entry in save(entry, original: item.original) }
+                }
+        }
+    }
+}
+private struct GlossaryEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var term: String
+    @State private var reading: String
+    @State private var meaning: String
+    @State private var error: String?
+    let onSave: (GlossaryEntry) -> String?
+    init(draft: GlossaryDraft, onSave: @escaping (GlossaryEntry) -> String?) {
+        _term = State(initialValue: draft.entry.term)
+        _reading = State(initialValue: draft.entry.reading)
+        _meaning = State(initialValue: draft.entry.meaning)
+        self.onSave = onSave
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("日语术语", text: $term)
+                TextField("假名（可选）", text: $reading)
+                TextField("中文释义", text: $meaning, axis: .vertical)
+                if let error { Text(error).foregroundStyle(.orange).font(.caption) }
+            }.navigationTitle("术语编辑").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            error = onSave(.init(term: term, reading: reading, meaning: meaning))
+                            if error == nil { dismiss() }
+                        }.disabled(ITGlossary.normalized(.init(term: term, reading: reading, meaning: meaning)) == nil)
+                    }
+                }
         }
     }
 }

@@ -12,7 +12,8 @@ struct AudioSnapshot: Sendable {
     var input = "未采集"
     var rate: Double = 0
     var channels: Int = 0
-    var level: Double = -80
+    var metrics = AudioMetrics()
+    var level: Double { metrics.rmsDB }
 }
 
 /// Only the tap and the serial worker share this gate. A route notification closes it
@@ -52,7 +53,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
     }
     func start(kind: InputKind, target: AVAudioFormat?,
                input: AsyncStream<AnalyzerInput>.Continuation?,
-               onLevel: @escaping @MainActor @Sendable (Double) -> Void,
+               onMetrics: @escaping @MainActor @Sendable (AudioMetrics) -> Void,
                onFailure: @escaping @MainActor @Sendable (String) -> Void) throws -> AudioSnapshot {
         stop()
         let session = AVAudioSession.sharedInstance()
@@ -88,15 +89,15 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             guard localGate.isOpen(), Self.matches(rule) else { throw AppFailure("启动时输入发生变化，已停止。") }
             // Only the visual meter can skip stale values. Never wait for SwiftUI
             // on the path that feeds the speech analyzer.
-            let (levels, meter) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let (levels, meter) = AsyncStream<AudioMetrics>.makeStream(bufferingPolicy: .bufferingNewest(1))
             meterTask = Task { @MainActor in
                 for await value in levels {
                     guard !Task.isCancelled, localGate.isOpen() else { break }
-                    onLevel(value)
+                    onMetrics(value)
                 }
             }
             worker = Self.consume(stream, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, meter: meter, fail: fail)
-            return AudioSnapshot(input: "\(port.portName) [\(port.portType.rawValue)]", rate: format.sampleRate, channels: Int(format.channelCount), level: -80)
+            return AudioSnapshot(input: "\(port.portName) [\(port.portType.rawValue)]", rate: format.sampleRate, channels: Int(format.channelCount))
         } catch { stop(); throw error }
     }
     var isAccepting: Bool { gate?.isOpen() == true }
@@ -145,18 +146,26 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             if case .dropped = continuation.yield(OwnedBuffer(value: copy)) { fail("音频处理积压，已停止以避免缺失字幕。") }
         }
     }
-    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, meter: AsyncStream<Double>.Continuation, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
+    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, meter: AsyncStream<AudioMetrics>.Continuation, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
         Task.detached(priority: .userInitiated) {
             defer { meter.finish() }
             var converter: AVAudioConverter?
-            var lastMeter = Date.distantPast
+            var lastMeter: TimeInterval = -1
+            var metrics = AudioMetrics()
             for await frame in stream {
                 guard !Task.isCancelled, gate.isOpen() else { break }
                 guard matches(rule) else { fail("音源发生变化，已停止。"); break }
                 let buffer = frame.value
-                if Date().timeIntervalSince(lastMeter) >= 0.1 {
-                    lastMeter = Date()
-                    meter.yield(level(buffer))
+                metrics.recordInput(frames: Int(buffer.frameLength), rate: buffer.format.sampleRate)
+                let now = ProcessInfo.processInfo.systemUptime
+                // Sample the level after the buffer is processed, not on the audio tap.
+                defer {
+                    if gate.isOpen(), now - lastMeter >= 0.1 {
+                        lastMeter = now
+                        let measurement = levels(buffer)
+                        metrics.sample(rms: measurement.rms, peak: measurement.peak, uptime: now)
+                        meter.yield(metrics)
+                    }
                 }
                 guard let target = target.value, let input else { continue }
                 do {
@@ -170,7 +179,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                     guard gate.isOpen(), matches(rule) else { fail("音源已改变，停止处理"); break }
                     if output.frameLength > 0 {
                         switch input.yield(AnalyzerInput(buffer: output)) {
-                        case .enqueued: break
+                        case .enqueued: metrics.recordSubmitted(frames: Int(output.frameLength), rate: output.format.sampleRate)
                         case .dropped: fail("识别输入队列积压，已停止。")
                         case .terminated: fail("识别输入流已关闭，已停止。")
                         @unknown default: fail("识别输入流状态异常，已停止。")
@@ -200,12 +209,13 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         if status == .error { throw error ?? NSError(domain: "Asakai.Audio", code: 1) }
         return output
     }
-    nonisolated static func level(_ buffer: AVAudioPCMBuffer) -> Double {
-        guard buffer.frameLength > 0 else { return -80 }
+    nonisolated static func level(_ buffer: AVAudioPCMBuffer) -> Double { levels(buffer).rms }
+    nonisolated static func levels(_ buffer: AVAudioPCMBuffer) -> (rms: Double, peak: Double) {
+        guard buffer.frameLength > 0 else { return (-80, -80) }
         let n = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
-        guard channels > 0 else { return -80 }
+        guard channels > 0 else { return (-80, -80) }
         let interleaved = buffer.format.isInterleaved
-        var sum = 0.0
+        var sum = 0.0, peak = 0.0
         // The tap normally provides float32. Account for both interleaved and planar PCM.
         for c in 0..<channels {
             let plane = interleaved ? 0 : c
@@ -215,10 +225,13 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 if let data = buffer.floatChannelData { x = Double(data[plane][index]) }
                 else if let data = buffer.int16ChannelData { x = Double(data[plane][index])/32768 }
                 else if let data = buffer.int32ChannelData { x = Double(data[plane][index])/2147483648 }
-                else { return -80 }
-                sum += x*x
+                else { return (-80, -80) }
+                guard x.isFinite else { continue }
+                sum += x*x; peak = max(peak, abs(x))
             }
         }
-        return max(-80, min(0, 20 * log10(max(sqrt(sum / Double(n*channels)), 0.0001))))
+        let rmsDB = max(-80, min(0, 20 * log10(max(sqrt(sum / Double(n*channels)), 0.0001))))
+        let peakDB = max(-80, min(0, 20 * log10(max(peak, 0.0001))))
+        return (rmsDB, peakDB)
     }
 }

@@ -1,28 +1,16 @@
-# KikuMeet 日语朝会助手 · v0.2.0 开发版
+# KikuMeet 会议助手 · v0.2.2 (Build 6) 开发版
 
-**develop 分支 v0.2.0 (4)：新增会议模式、回答锁定、术语提示和实验性临时中文。新版尚待 Xcode 构建及真机验收；下文的旧构建记录只适用于 v0.1.x。**
+**当前 develop：字幕增强与横屏布局优化。** 详细功能、限制及验收见 [v0.2.2 开发记录](Docs/V022_DEVELOPMENT.md)。本版尚待 Xcode 构建、35 项预期模拟器测试及真机验证；不要使用旧版 IPA 冒充 Build 6。
 
-开发版操作与验收见 [v0.2 开发记录](Docs/V02_DEVELOPMENT.md)。默认 Bundle ID 不变，内部工程及 IPA 文件名仍为 Asakai。
+已成功构建的上一版：[v0.2.1 (5) Actions #52253223587](https://github.com/Xleia/KikuMeet/actions/runs/52253223587)。稳定 main 保持原版。内部工程、Scheme、工作流、IPA 文件名仍为 Asakai，Bundle ID 仍为 com.asakai.practice。
 
-**日语快速出字在 v0.1.0 (3) 中提供**，对应提交 `6690136`。[第 5 次构建](https://github.com/Xleia/Meet_Assistant/actions/runs/51749084752)已通过模拟器测试，首次真机打包未获分配运行器。现有构建号 2 不含快速出字功能。
+## 1. 新版使用与构建
 
-上一个已验证的真机安装包为 v0.1.0 (2)，对应提交 `3c06965`。从 [第 4 次构建](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456) 下载 [Asakai-unsigned](https://github.com/Xleia/Meet_Assistant/actions/runs/51744120456/artifacts/17832264382)，只解压外层 ZIP，按 [第 5 节](#5-在-iphone-文件-app-中找到-ipa并用-sidestore-重签) 用 SideStore 重签。启动后先按 [真机验收清单](Docs/DEVICE_CHECKLIST.md) 做 D01–D04。产物保留 7 天。
+竖屏默认首页，选择音源、确认授权后开始会议。横放自动进入字幕双栏，不自动收音。全场定稿历史仅在内存中保留；停止仍可查看。设置与快捷设置支持字幕语言和字号；自定义术语仅供释义。
 
-面向 iPhone 15 Pro Max、Windows 11 和 VS Code。首版仅处理自己朗读、播放的日语练习或已经明确获准的音源。没有 Teams 客户端集成、没有客户电脑安装步骤、没有云端 AI、API Key 或服务器。请遵守组织安全政策及会议参与者的授权；客户会议内容不得默认视为已获准。
+选择 Actions → Asakai iOS build (unsigned) → develop → full（默认）→ 保持 Bundle ID。新版工作流只使用一个 macOS Job，完整模式通过测试再打包；quick 跳过 Swift 与模拟器测试，只适合明确接受未完整测试的情况。成功时只上传 Asakai-unsigned，失败时尽力上传诊断。详情以新版开发记录为准。
 
-## 1. 交付内容与当前状态
-
-| 项目 | 状态 |
-|---|---|
-| SwiftUI 界面、音源测试、识别、翻译与选句 | 通过 Xcode 编译，实际效果待真机验证 |
-| iOS App target、XCTest target、共享 Scheme | Xcode 26.6 在 iOS 26.5 模拟器运行测试 |
-| Swift 核心单元测试 | macOS 的 SwiftPM 和 iOS 模拟器各通过 15 项 |
-| iOS 专用测试 | 模拟器另通过 5 项，共 20 项，覆盖快速出字配置、双声道电平、连续降采样、资源准备关闭和失败后重试 |
-| iPhoneOS arm64 Release | 已生成未签名 IPA，已校验 SHA-256、平台、包结构和签名状态 |
-| Mach-O 校验模拟测试 | Python 6 项通过 |
-| SideStore 安装、离线语言资源、麦克风和 USB 输入 | 待真机验收 |
-
-详见 [构建与测试记录](Docs/BUILD_RECORD.md)、[官方 API 核对](Docs/API_NOTES.md)、[设计及限制](Docs/ARCHITECTURE.md) 和 [真机验收表](Docs/DEVICE_CHECKLIST.md)。`Docs/Logs/` 保存初始 Linux 检查记录，Xcode 日志与 IPA 由 GitHub Actions 单独提供。
+以下 Windows / SideStore 通用安装说明沿用历史文档，其中旧版 UI、旧包数量和测试记录不代表当前版本。请只处理自己的练习或明确获准的音源，不提交客户会议、凭证或机密。
 
 ## 2. Windows 第一次准备
 

@@ -14,6 +14,21 @@ final class DevicePipelineTests: XCTestCase {
         XCTAssertEqual(SpeechResources.reportingOptions(fast: false), [.volatileResults])
     }
 
+    func testPeakMeterDetectsNearFullScaleInEitherChannel() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 100))
+        buffer.frameLength = 100
+        let data = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<2 {
+            for i in 0..<100 { data[channel][i] = 0 }
+        }
+        data[1][10] = -1
+        let measured = AudioCapture.levels(buffer)
+        XCTAssertEqual(measured.peak, 0, accuracy: 0.001)
+        XCTAssertEqual(measured.rms, 20 * log10(1.0 / sqrt(200.0)), accuracy: 0.001)
+        XCTAssertEqual(AudioCapture.level(buffer), measured.rms, accuracy: 0.001)
+    }
+
     func testStereoMeterUsesBothChannelsAndSilenceFloor() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 100))

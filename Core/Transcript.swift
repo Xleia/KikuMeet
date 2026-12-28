@@ -38,6 +38,8 @@ struct CaptionTiming: Sendable {
     private(set) var lastPreviewGapMS: Double?
     private(set) var finalLagMS: Double?
     private var lastPreviewAt: TimeInterval?
+    private(set) var finalLatency = LatencyWindow()
+    private(set) var previewIntervals = LatencyWindow()
 
     fileprivate mutating func record(_ event: RecognitionEvent, text: String, elapsed: TimeInterval) {
         guard !text.isEmpty else { lastPreviewAt = nil; return }
@@ -46,11 +48,16 @@ struct CaptionTiming: Sendable {
             firstTextCount = text.count
         }
         if event.final {
-            finalLagMS = max(0, elapsed * 1000 - Double(event.span.end) / 1000)
+            let lag = max(0, elapsed * 1000 - Double(event.span.end) / 1000)
+            finalLagMS = lag
+            finalLatency.add(lag)
             lastPreviewAt = nil
         } else {
             previewCount += 1
-            if let previous = lastPreviewAt { lastPreviewGapMS = max(0, elapsed - previous) * 1000 }
+            if let previous = lastPreviewAt {
+                let gap = max(0, elapsed - previous) * 1000
+                lastPreviewGapMS = gap; previewIntervals.add(gap)
+            }
             lastPreviewAt = elapsed
         }
     }
@@ -62,6 +69,7 @@ struct Transcript: Sendable {
     private(set) var segments: [Segment] = []
     private(set) var provisional: String = ""
     private(set) var timing = CaptionTiming()
+    private(set) var events = RecognitionCounters()
     private var provisionalSpan: AudioSpan?
     // All finalized rows remain in memory for this meeting. No disk persistence.
 
@@ -78,11 +86,13 @@ struct Transcript: Sendable {
     mutating func resumeTextWork() { if session == nil { session = UUID() } }
     mutating func clear() {
         stop(); segments.removeAll()
-        timing = CaptionTiming()
+        timing = CaptionTiming(); events = RecognitionCounters()
     }
     mutating func accept(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> WorkToken? {
+        guard session == event.session, event.span.valid else { return nil }
         let oldPreview = provisional
         let token = apply(event)
+        events.record(event, acceptedFinal: token != nil, elapsed: elapsed)
         if let elapsed {
             if let token, let row = row(for: token) {
                 timing.record(event, text: row.japanese, elapsed: elapsed)
@@ -107,6 +117,7 @@ struct Transcript: Sendable {
             provisional = text; provisionalSpan = text.isEmpty ? nil : event.span
             return nil
         }
+        // A late final for an earlier range must not clear a newer preview.
         if let span = provisionalSpan, span.overlaps(event.span) || span.end <= event.span.end {
             provisional = ""; provisionalSpan = nil
         }
@@ -189,6 +200,93 @@ enum MeetingLayoutPolicy {
 struct HistoryFollowState: Equatable, Sendable {
     private(set) var following = true
     mutating func userScrolled() { following = false }
+    mutating func userMoved(distanceFromBottom: Double) {
+        if distanceFromBottom.isFinite && distanceFromBottom > 24 { following = false }
+    }
     mutating func goToLatest() { following = true }
     mutating func reset() { following = true }
+}
+
+
+/// A bounded numeric window only; no transcript or audio is stored here.
+struct LatencyWindow: Sendable {
+    private(set) var samples: [Double] = []
+    private(set) var totalCount = 0
+    mutating func add(_ value: Double) {
+        guard value.isFinite, value >= 0 else { return }
+        totalCount += 1
+        samples.append(value)
+        if samples.count > 256 { samples.removeFirst(samples.count - 256) }
+    }
+    var mean: Double? { samples.isEmpty ? nil : samples.reduce(0, +) / Double(samples.count) }
+    func percentile(_ fraction: Double) -> Double? {
+        guard !samples.isEmpty, fraction.isFinite, fraction >= 0, fraction <= 1 else { return nil }
+        let ordered = samples.sorted()
+        return ordered[max(0, Int(ceil(fraction * Double(ordered.count))) - 1)]
+    }
+}
+
+struct RecognitionCounters: Sendable {
+    private(set) var volatileCallbacks = 0
+    private(set) var finalCallbacks = 0
+    private(set) var acceptedFinals = 0
+    private(set) var latestAudioEnd: TimeInterval = 0
+    private(set) var latestCallbackAt: TimeInterval?
+    mutating func record(_ event: RecognitionEvent, acceptedFinal: Bool, elapsed: TimeInterval?) {
+        if event.final {
+            finalCallbacks += 1
+            if acceptedFinal { acceptedFinals += 1 }
+        } else { volatileCallbacks += 1 }
+        latestAudioEnd = max(latestAudioEnd, Double(event.span.end) / 1_000_000)
+        if let elapsed, elapsed.isFinite { latestCallbackAt = elapsed }
+    }
+}
+
+/// Final translations wait in FIFO order; no row is silently discarded.
+/// A cancelled SDK task retains its active slot until it actually exits.
+struct TranslationWorkQueue: Sendable {
+    private(set) var pending: [WorkToken] = []
+    private(set) var inFlight: Set<WorkToken> = []
+    var isEmpty: Bool { pending.isEmpty && inFlight.isEmpty }
+    @discardableResult mutating func enqueue(_ token: WorkToken) -> Bool {
+        guard !pending.contains(token), !inFlight.contains(token) else { return false }
+        pending.append(token); return true
+    }
+    mutating func next() -> WorkToken? {
+        guard inFlight.count < 2, !pending.isEmpty else { return nil }
+        let token = pending.removeFirst(); inFlight.insert(token); return token
+    }
+    mutating func finish(_ token: WorkToken) { inFlight.remove(token) }
+    mutating func discardPending(keeping valid: (WorkToken) -> Bool) { pending = pending.filter(valid) }
+    mutating func clearPending() { pending.removeAll() }
+}
+
+/// Worker-side measurements; publish only sampled scalar summaries to the UI.
+struct AudioMetrics: Sendable {
+    private(set) var inputSeconds: Double = 0
+    private(set) var submittedSeconds: Double = 0
+    private(set) var buffers = 0
+    private(set) var rmsDB: Double = -80
+    private(set) var peakDB: Double = -80
+    private(set) var nearClipSamples = 0
+    private(set) var quietSeconds: Double = 0
+    private(set) var sampledAt: TimeInterval?
+    private var quietSince: TimeInterval?
+    mutating func recordInput(frames: Int, rate: Double) {
+        guard frames > 0, rate.isFinite, rate > 0 else { return }
+        buffers += 1; inputSeconds += Double(frames) / rate
+    }
+    mutating func recordSubmitted(frames: Int, rate: Double) {
+        guard frames > 0, rate.isFinite, rate > 0 else { return }
+        submittedSeconds += Double(frames) / rate
+    }
+    mutating func sample(rms: Double, peak: Double, uptime: TimeInterval) {
+        guard rms.isFinite, peak.isFinite, uptime.isFinite else { return }
+        rmsDB = rms; peakDB = peak; sampledAt = uptime
+        if peak >= -1 { nearClipSamples += 1 }
+        if rms <= -50 {
+            if quietSince == nil { quietSince = uptime }
+            quietSeconds = max(0, uptime - (quietSince ?? uptime))
+        } else { quietSince = nil; quietSeconds = 0 }
+    }
 }

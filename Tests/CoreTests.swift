@@ -260,4 +260,108 @@ final class CoreTests: XCTestCase {
         state.goToLatest(); XCTAssertTrue(state.following)
         state.userScrolled(); state.reset(); XCTAssertTrue(state.following)
     }
+
+    func testLatencyWindowBoundedAndPercentiles() throws {
+        var window = LatencyWindow()
+        XCTAssertNil(window.mean)
+        XCTAssertNil(window.percentile(0.95))
+        for value in 1...300 { window.add(Double(value)) }
+        window.add(-1); window.add(.infinity); window.add(.nan)
+        XCTAssertEqual(window.totalCount, 300)
+        XCTAssertEqual(window.samples.count, 256)
+        XCTAssertEqual(window.samples.first, 45)
+        XCTAssertEqual(try XCTUnwrap(window.mean), 172.5, accuracy: 0.001)
+        XCTAssertEqual(window.percentile(0.50), 172)
+        XCTAssertEqual(window.percentile(0.95), 288)
+        XCTAssertNil(window.percentile(1.1))
+    }
+    func testRecognitionCountersDistinguishReplayAndNewSession() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 500_000, "調査", false), elapsed: 0.6)
+        _ = t.accept(event(id, 0, 1_000_000, "影響調査"), elapsed: 1.3)
+        _ = t.accept(event(id, 0, 1_000_000, "影響調査"), elapsed: 1.4)
+        _ = t.accept(event(UUID(), 1_000_000, 2_000_000, "古い"), elapsed: 2.4)
+        XCTAssertEqual(t.events.volatileCallbacks, 1)
+        XCTAssertEqual(t.events.finalCallbacks, 2)
+        XCTAssertEqual(t.events.acceptedFinals, 1)
+        XCTAssertEqual(t.events.latestAudioEnd, 1)
+        XCTAssertEqual(t.events.latestCallbackAt, 1.4)
+        XCTAssertEqual(try XCTUnwrap(t.timing.finalLatency.mean), 300, accuracy: 0.001)
+        XCTAssertEqual(t.segments.count, 1)
+        t.stop(); XCTAssertEqual(t.events.finalCallbacks, 2)
+        _ = t.begin(); XCTAssertEqual(t.events.finalCallbacks, 0)
+    }
+    func testTranslationQueueFIFOAndConcurrency() {
+        let session = UUID()
+        let tokens = (0..<5).map { _ in WorkToken(session: session, segment: UUID(), revision: 0) }
+        var queue = TranslationWorkQueue()
+        for token in tokens { XCTAssertTrue(queue.enqueue(token)) }
+        XCTAssertFalse(queue.enqueue(tokens[0]))
+        XCTAssertEqual(queue.next(), tokens[0]); XCTAssertEqual(queue.next(), tokens[1])
+        XCTAssertNil(queue.next())
+        XCTAssertFalse(queue.enqueue(tokens[0]))
+        queue.discardPending(keeping: { $0 != tokens[2] })
+        // Cancellation has not completed; there is still no active slot.
+        XCTAssertNil(queue.next())
+        queue.finish(tokens[0])
+        XCTAssertEqual(queue.next(), tokens[3])
+        XCTAssertEqual(queue.pending, [tokens[4]])
+        queue.clearPending()
+        XCTAssertFalse(queue.isEmpty)
+        queue.finish(tokens[1]); queue.finish(tokens[3])
+        XCTAssertTrue(queue.isEmpty)
+    }
+    func testAudioMetricsUseFramesAndSampledQuietDuration() throws {
+        var a = AudioMetrics()
+        a.recordInput(frames: 4800, rate: 48000)
+        a.recordInput(frames: 4800, rate: 48000)
+        a.recordSubmitted(frames: 1600, rate: 16000)
+        a.recordInput(frames: 10, rate: 0)
+        XCTAssertEqual(a.buffers, 2)
+        XCTAssertEqual(a.inputSeconds, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(a.submittedSeconds, 0.1, accuracy: 0.0001)
+        a.sample(rms: -65, peak: -52, uptime: 10)
+        a.sample(rms: -62, peak: -48, uptime: 13.5)
+        XCTAssertEqual(a.quietSeconds, 3.5, accuracy: 0.001)
+        a.sample(rms: -12, peak: -0.5, uptime: 14)
+        XCTAssertEqual(a.quietSeconds, 0)
+        XCTAssertEqual(a.nearClipSamples, 1)
+        XCTAssertEqual(a.peakDB, -0.5)
+        XCTAssertEqual(a.sampledAt, 14)
+    }
+    func testCustomGlossaryValidationAndRoundTrip() throws {
+        let invalid = GlossaryEntry(term: "  ", reading: "", meaning: "invalid")
+        let custom = GlossaryEntry(term: " 影響調査 ", reading: " えいきょうちょうさ ", meaning: "自定义释义")
+        let other = GlossaryEntry(term: "API", reading: "", meaning: "接口")
+        XCTAssertNil(ITGlossary.normalized(invalid))
+        let data = try XCTUnwrap(ITGlossary.encode([invalid, custom, other]))
+        let decoded = ITGlossary.decode(data)
+        XCTAssertEqual(decoded.map(\.term), ["影響調査", "API"])
+        XCTAssertEqual(ITGlossary.matches(in: "影響調査とAPI", custom: decoded).map(\.meaning), ["自定义释义", "接口"])
+        XCTAssertEqual(ITGlossary.combined(custom: decoded).filter { $0.term == "影響調査" }.count, 1)
+        XCTAssertEqual(ITGlossary.matches(in: "影響調査").first?.meaning, "影响范围调查")
+        XCTAssertTrue(ITGlossary.decode(Data([255])).isEmpty)
+        let many = (0..<110).map { GlossaryEntry(term: "語\($0)", reading: "", meaning: "词") }
+        XCTAssertEqual(ITGlossary.sanitize(many).count, 100)
+    }
+    func testRequestPoliteVariantsKeepConditionalReply() {
+        for suffix in ["いただけますでしょうか", "頂けませんか", "いただけますか"] {
+            let text = "明日の午前中までにもう一度確認\(suffix)？"
+            XCTAssertEqual(ReplyPolicy.classify(text), .request)
+            XCTAssertEqual(ReplyPolicy.fallback(for: text).map(\.id), ["c3", "y3", "n3"])
+        }
+        XCTAssertEqual(ReplyPolicy.classify("確認はまだ終わっていません。"), .statement)
+    }
+    func testHistoryNearBottomDoesNotSuspendFollow() {
+        var state = HistoryFollowState()
+        state.userMoved(distanceFromBottom: 4)
+        state.userMoved(distanceFromBottom: 24)
+        XCTAssertTrue(state.following)
+        state.userMoved(distanceFromBottom: 25)
+        XCTAssertFalse(state.following)
+        state.userMoved(distanceFromBottom: 0)
+        XCTAssertFalse(state.following)
+        state.goToLatest()
+        XCTAssertTrue(state.following)
+    }
 }
