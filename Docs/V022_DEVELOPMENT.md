@@ -14,11 +14,11 @@
 
 ## 测试状态
 
-源码定义 29 项核心 XCTest、6 项 iOS 专用 XCTest（合计预期 35 项模拟器测试），包括延迟窗口、回调计数、翻译队列、音源指标、词库、请求判定、历史跟随和合成 PCM 峰值。保留 6 项 Python IPA 校验测试。本版尚未执行 Xcode 编译或完整自动化测试，尚无 Build 6 IPA。此前 Build 5 的成功不能替代本次验证。
+[第 12 次运行](https://github.com/Xleia/KikuMeet/actions/runs/52261806957) 对应 `281ea07`。Python 6 项和 SwiftPM 29 项通过，模拟器在编译诊断页的 P95 插值时失败，未生成 Build 6 IPA。修复及后续验证见[构建记录](BUILD_RECORD.md)。
 
 ## 构建及真机验收
 
-Actions → Asakai iOS build (unsigned) → Run workflow → develop → build_mode=full（如界面未提供选项，默认 full）→ 保持原 bundle_id。成功时下载 Asakai-unsigned，解压并用 SideStore 安装 Asakai.ipa；核对 0.2.2 (6)。
+以下功能需在修复后的开发版继续验收。构建方式和目标版本见 [README](../README.md)。
 
 1. 横屏顶栏、双栏比例、长字幕、大字号、横竖屏切换；验证当前回答始终有独立可滚动区域，锁定原问题保持。
 2. 在设置与快捷设置切换三种字幕语言，历史内容未删除；回看不强制跳转，回到最新恢复。

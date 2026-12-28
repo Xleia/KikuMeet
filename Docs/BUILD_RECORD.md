@@ -1,6 +1,49 @@
-# Asakai v0.1.0 实际构建及测试记录
+# KikuMeet 构建及测试记录
 
-## 2026-12-25 · GitHub Actions
+## 2026-12-28 · v0.2.3 (7)
+
+[第 15 次完整构建](https://github.com/Xleia/KikuMeet/actions/runs/52317648210/job/161803975152) 通过。来源为 `develop` 的 `d3e1f6d`，标准 `macos-26-intel` 运行器，Xcode 26.6，iOS 26.5 SDK。最低 iOS 26.0，Bundle ID `com.asakai.practice`。
+
+| 范围 | 结果 |
+|---|---|
+| 工程及脚本 | 工程、共享 Scheme 和 plist 检查通过。Python 测试 9 项通过 |
+| SwiftPM | CoreTests 31 项通过 |
+| iPhone 17 Pro Max 模拟器，iOS 26.5 | 共 43 项通过，含上述 31 项核心测试及 12 项 DevicePipelineTests，0 失败 |
+| iPhoneOS Release | arm64、iOS device、无代码签名、ZIP 结构及 CRC 校验通过，已上传 |
+
+[下载 Asakai-unsigned.zip](https://github.com/Xleia/KikuMeet/actions/runs/52317648210/artifacts/18060621366)（538,531 字节，2027-01-04 14:55 UTC 到期）。上传日志和 GitHub 产物记录的外层 ZIP SHA-256 一致，为 `0ca26d66615729f19b255761b93d86e9e251ed1299258e160d4399edb4f46276`。内层 IPA 须与包内 `Asakai.ipa.sha256` 核对，见 [README 第 4 节](../README.md)。
+
+日志提示工程未依赖 AppIntents.framework，跳过元数据提取。此轮未覆盖 iOS 27、重签安装、真实麦克风、USB 拔线、断网或 30 分钟连续使用。详见[真机验收清单](DEVICE_CHECKLIST.md)。
+
+### 运行器调度记录
+
+[第 13 次运行](https://github.com/Xleia/KikuMeet/actions/runs/52308591564) 对应 `d2ca0ea`。两次请求 `macos-26` 均在等待运行器约 15 分钟后取消，没有执行构建步骤。后续提交 `d3e1f6d` 增加标准 Intel 和 Xcode 27 选项及模拟器选择测试，保留原部署目标及 Bundle ID。
+
+[第 14 次运行](https://github.com/Xleia/KikuMeet/actions/runs/52314568503) 对应 `d3e1f6d`，使用 `xcode-27`。第 13 次重试和第 14 次的 GitHub 注解均显示托管运行器多次尝试仍未接到任务，并报告服务器内部错误。两次都没有运行 Xcode，不能判断 iOS 27 兼容性。
+
+## 2026-12-28 · v0.2.2 (6)
+
+[第 12 次完整构建](https://github.com/Xleia/KikuMeet/actions/runs/52261806957/job/161626602010) 对应 `281ea07`。工程检查、6 项 Python 测试、29 项核心测试通过。模拟器编译在 `App/AsakaiApp.swift:718` 因 P95 字符串插值缺少右括号而失败。未执行模拟器用例，未生成 IPA。
+
+## 2026-12-28 · v0.2.1 (5)
+
+[第 11 次运行](https://github.com/Xleia/KikuMeet/actions/runs/52253223587) 使用 `full` 模式，来源为 `develop` 的 `0239a0f`。合并提交 `f567496` 与该提交的 Git 文件树均为 `d7b1630bd89237dc8b2c1a736a625dfe861fe396`，可用 `git diff --exit-code 0239a0f f567496` 复核。以下结果来自合并前的[任务日志](https://github.com/Xleia/KikuMeet/actions/runs/52253223587/job/161589171962)。
+
+| 范围 | 结果 |
+|---|---|
+| 工具链 | Xcode 26.6，iOS 26.5 SDK，最低 iOS 26.0，Bundle ID `com.asakai.practice` |
+| 工程与打包脚本 | 工程与 Scheme 一致，plist 校验通过，Python 6 项通过 |
+| SwiftPM | CoreTests 22 项，0 失败 |
+| iPhone 17 Pro Max 模拟器，iOS 26.5 | 共 27 项，0 失败。含相同的 22 项核心测试和 5 项 DevicePipelineTests |
+| iPhoneOS Release | 编译、打包及上传成功。日志确认 arm64、iOS device、无代码签名、ZIP 目录和 CRC 校验通过 |
+
+[Asakai-unsigned 外层 ZIP](https://github.com/Xleia/KikuMeet/actions/runs/52253223587/artifacts/18032153484) 为 445,002 字节，GitHub 记录的 SHA-256 为 `e3a06160ce2b219f1fdaee3f4fe653b8f3ee21d145bf65660d1578952543c745`。产物到期时间为 2027-01-04 08:14 UTC。内层 IPA 请与包内 `Asakai.ipa.sha256` 比较，步骤见 [README 第 4 节](../README.md)。
+
+日志提示模拟器目标匹配多个架构、缺少 AppIntents 依赖而跳过元数据提取，另有一条可用性原因读取失败的消息。测试已完成。模拟器用例使用合成音频或模拟状态，安装、实际语言资源、离线效果和硬件稳定性仍需[真机验收](DEVICE_CHECKLIST.md)。
+
+---
+
+## 2026-12-25 · Asakai v0.1.0 历史记录
 
 以下构建共用 Bundle ID `com.asakai.practice`、版本 `0.1.0`、部署目标 iOS 26.0。下载时认准该次运行里的 **Asakai-unsigned**。工作流保留产物 7 天，以下记录保留提交号和解压后 IPA 的 SHA-256。
 

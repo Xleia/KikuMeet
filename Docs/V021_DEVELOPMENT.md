@@ -1,6 +1,6 @@
 # KikuMeet 会议助手 v0.2.1 (5)
 
-develop 开发版，基于 main 3e2105b（v0.2.0 Build 4）。保留 com.asakai.practice、Asakai Scheme 和 IPA 文件名。
+基于 [v0.2.0 (4)](V02_DEVELOPMENT.md) 开发，已通过 PR #3 合入 `main`（`f567496`）。保留 `com.asakai.practice`、Asakai Scheme 和 IPA 文件名。
 
 - 竖屏首页：单行资源状态、音源卡片、快速字幕开关、授权、开始按钮、底部导航。
 - 会议：当前双语、上一句、计时、历史、三类回答切换及锁定。
@@ -10,9 +10,10 @@ develop 开发版，基于 main 3e2105b（v0.2.0 Build 4）。保留 com.asakai.
 - 保留原设备端 API、固定话术回退及外接拔线停止策略。
 
 ## 验证
-源码定义22项核心测试及原5项设备测试，尚未运行本版Xcode构建。上一版24项模拟器测试通过并不能证明本版通过。
 
-Actions → Asakai iOS build (unsigned) → Run workflow → develop → com.asakai.practice。两项任务成功后下载 Asakai-unsigned，解压并用 SideStore 导入 Asakai.ipa，核对设置中 0.2.1 (5)。
+[第 11 次完整构建](BUILD_RECORD.md) 已通过 SwiftPM 22 项、模拟器 27 项及未签名 IPA 校验。构建提交为 `0239a0f`，文件树与合并提交一致。
+
+重新验证时在 Actions 选择 `main` 和 `full`，保留原 Bundle ID。工作流已合并为单个任务，`quick` 跳过 SwiftPM 和模拟器测试。见 [README 第 4 节](../README.md)。
 
 ## 真机验收
 1. 冷启动及旋转不自动收音，横屏无资源、诊断、音源切换和术语区域。
@@ -24,4 +25,4 @@ Actions → Asakai iOS build (unsigned) → Run workflow → develop → com.asa
 7. AI不可用仍能使用固定话术；资源准备、音源测试与模拟入口可用。
 8. 大字号、断网、USB拔线、来电、三次启停及30分钟运行；观察内存、发热和延迟。
 
-以上均待本版本验证。旧版文档中的12条限制和首页模拟入口仅适用旧版本。
+以上真机项目均待验证，结果记入[验收清单](DEVICE_CHECKLIST.md)。
