@@ -63,3 +63,100 @@ struct DemoLine: Sendable {
         Self(japanese: "明日の午前中に、もう一度確認していただけますか。", chinese: "能请您明天上午再确认一次吗？")
     ]
 }
+
+/// A single explicit question/reply snapshot. It never follows a newer question.
+struct ReplySnapshot: Equatable, Sendable {
+    let rowID: UUID
+    let question: String
+    let replies: [Reply]
+    let source: String
+    init?(row: Segment, replies: [Reply], source: String) {
+        guard ReplyPolicy.classify(row.japanese) != .statement, !replies.isEmpty else { return nil }
+        rowID = row.id; question = row.japanese; self.replies = replies; self.source = source
+    }
+}
+struct ReplyPin: Sendable {
+    private(set) var snapshot: ReplySnapshot?
+    mutating func pin(_ value: ReplySnapshot) { snapshot = value }
+    mutating func clear() { snapshot = nil }
+    // Do not keep a corrected/evicted question outside the bounded transcript.
+    mutating func reconcile(_ rows: [Segment]) {
+        if let snapshot, !rows.contains(where: { $0.id == snapshot.rowID && $0.japanese == snapshot.question }) { clear() }
+    }
+    func visible(current: ReplySnapshot?) -> ReplySnapshot? { snapshot ?? current }
+}
+
+/// Separate from final translation tokens: provisional text can be replaced or revoked.
+struct PreviewToken: Equatable, Sendable {
+    let session: UUID
+    let revision: UUID
+    let japanese: String
+}
+struct PreviewTranslation: Sendable {
+    private(set) var token: PreviewToken?
+    private(set) var chinese: String?
+    private(set) var attempted = false
+    @discardableResult mutating func revise(session: UUID, japanese: String) -> Bool {
+        guard !japanese.isEmpty else { let changed = token != nil; clear(); return changed }
+        guard token?.session != session || token?.japanese != japanese else { return false }
+        token = .init(session: session, revision: UUID(), japanese: japanese)
+        chinese = nil; attempted = false; return true
+    }
+    mutating func begin(_ candidate: PreviewToken) -> Bool {
+        guard token == candidate, !attempted else { return false }
+        attempted = true; return true
+    }
+    @discardableResult mutating func complete(_ candidate: PreviewToken, chinese: String) -> Bool {
+        guard token == candidate, attempted, self.chinese == nil,
+              !chinese.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        self.chinese = chinese; return true
+    }
+    mutating func clear() { token = nil; chinese = nil; attempted = false }
+}
+
+struct GlossaryEntry: Identifiable, Equatable, Sendable {
+    let term: String
+    let reading: String
+    let meaning: String
+    var id: String { term }
+}
+enum ITGlossary {
+    static let entries: [GlossaryEntry] = [
+        .init(term: "影響調査", reading: "えいきょうちょうさ", meaning: "影响范围调查"),
+        .init(term: "単体テスト", reading: "たんたいテスト", meaning: "单元测试"),
+        .init(term: "結合テスト", reading: "けつごうテスト", meaning: "集成测试"),
+        .init(term: "回帰テスト", reading: "かいきテスト", meaning: "回归测试"),
+        .init(term: "疎通確認", reading: "そつうかくにん", meaning: "连通性确认"),
+        .init(term: "切り分け", reading: "きりわけ", meaning: "问题隔离／定位"),
+        .init(term: "横展開", reading: "よこてんかい", meaning: "同类问题排查／推广"),
+        .init(term: "暫定対応", reading: "ざんていたいおう", meaning: "临时处理"),
+        .init(term: "恒久対応", reading: "こうきゅうたいおう", meaning: "长期／根本性处理"),
+        .init(term: "本番環境", reading: "ほんばんかんきょう", meaning: "生产环境"),
+        .init(term: "検証環境", reading: "けんしょうかんきょう", meaning: "验证环境"),
+        .init(term: "再現手順", reading: "さいげんてじゅん", meaning: "复现步骤"),
+        .init(term: "原因究明", reading: "げんいんきゅうめい", meaning: "原因调查"),
+        .init(term: "仕様変更", reading: "しようへんこう", meaning: "规格变更"),
+        .init(term: "進捗", reading: "しんちょく", meaning: "进度"),
+        .init(term: "改修", reading: "かいしゅう", meaning: "程序修改"),
+        .init(term: "実装", reading: "じっそう", meaning: "实现"),
+        .init(term: "着手", reading: "ちゃくしゅ", meaning: "着手开始"),
+        .init(term: "手戻り", reading: "てもどり", meaning: "返工"),
+        .init(term: "工数", reading: "こうすう", meaning: "工作量"),
+        .init(term: "不具合", reading: "ふぐあい", meaning: "缺陷／异常"),
+        .init(term: "障害", reading: "しょうがい", meaning: "故障"),
+        .init(term: "差分", reading: "さぶん", meaning: "差异"),
+        .init(term: "エビデンス", reading: "エビデンス", meaning: "测试证据"),
+        .init(term: "デグレ", reading: "デグレ", meaning: "回归缺陷"),
+        .init(term: "リリース", reading: "リリース", meaning: "发布"),
+        .init(term: "マージ", reading: "マージ", meaning: "合并"),
+        .init(term: "レビュー", reading: "レビュー", meaning: "审查")
+    ]
+    static func matches(in japanese: String, limit: Int = 4) -> [GlossaryEntry] {
+        guard limit > 0 else { return [] }
+        // Ordered by appearance, with longer terms first at the same position.
+        let hits = entries.compactMap { entry -> (GlossaryEntry, String.Index)? in
+            japanese.range(of: entry.term).map { (entry, $0.lowerBound) }
+        }.sorted { a, b in a.1 == b.1 ? a.0.term.count > b.0.term.count : a.1 < b.1 }
+        return Array(hits.prefix(limit).map { $0.0 })
+    }
+}

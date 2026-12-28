@@ -172,4 +172,52 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(t.segments.count, 1)
     }
 
+    func testPinnedReplyStaysBoundAndClearsWhenCorrected() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 100, "本日中に対応できますか。"))
+        let row = try XCTUnwrap(t.segments.last)
+        let snapshot = try XCTUnwrap(ReplySnapshot(row: row, replies: ReplyPolicy.fallback(for: row.japanese), source: "固定句库"))
+        var pin = ReplyPin(); pin.pin(snapshot)
+        _ = t.accept(event(id, 100, 200, "次の話題", false))
+        XCTAssertEqual(pin.visible(current: nil), snapshot)
+        _ = t.accept(event(id, 100, 200, "次の話題です。"))
+        pin.reconcile(t.segments)
+        XCTAssertEqual(pin.visible(current: nil), snapshot)
+        _ = t.accept(event(id, 0, 100, "本日中に対応は不要です。"))
+        pin.reconcile(t.segments)
+        XCTAssertNil(pin.snapshot)
+    }
+    func testPinnedReplyClearsOnEvictionAndExplicitReset() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 100, "確認できますか。"))
+        let row = try XCTUnwrap(t.segments.last)
+        let snapshot = try XCTUnwrap(ReplySnapshot(row: row, replies: ReplyPolicy.fallback(for: row.japanese), source: "固定句库"))
+        var pin = ReplyPin(); pin.pin(snapshot)
+        pin.clear(); XCTAssertNil(pin.snapshot); pin.pin(snapshot)
+        for i in 1...12 { _ = t.accept(event(id, Int64(i*100), Int64((i+1)*100), "報告です。")) }
+        pin.reconcile(t.segments)
+        XCTAssertNil(pin.snapshot)
+    }
+    func testPreviewTranslationRevisionAndSessionIsolation() throws {
+        var preview = PreviewTranslation(); let id = UUID()
+        XCTAssertTrue(preview.revise(session: id, japanese: "本日中に対応"))
+        let old = try XCTUnwrap(preview.token)
+        XCTAssertTrue(preview.begin(old)); XCTAssertFalse(preview.begin(old))
+        XCTAssertFalse(preview.revise(session: id, japanese: old.japanese))
+        XCTAssertTrue(preview.revise(session: id, japanese: "本日中に対応できません"))
+        let current = try XCTUnwrap(preview.token)
+        XCTAssertFalse(preview.complete(old, chinese: "今天能处理")); XCTAssertNil(preview.chinese)
+        XCTAssertTrue(preview.begin(current)); XCTAssertTrue(preview.complete(current, chinese: "今天不能处理"))
+        XCTAssertFalse(preview.complete(current, chinese: "错误"))
+        preview.clear(); XCTAssertFalse(preview.complete(current, chinese: "迟到"))
+        XCTAssertTrue(preview.revise(session: UUID(), japanese: current.japanese))
+        XCTAssertNotEqual(preview.token, current)
+    }
+    func testITGlossaryIsBoundedAndDoesNotRewrite() {
+        let text = "影響調査と単体テスト、改修と工数、進捗を確認します。"
+        XCTAssertEqual(ITGlossary.matches(in: text).map(\.term), ["影響調査", "単体テスト", "改修", "工数"])
+        XCTAssertEqual(ITGlossary.matches(in: text, limit: 1).first?.meaning, "影响范围调查")
+        XCTAssertTrue(ITGlossary.matches(in: "おはようございます").isEmpty)
+        XCTAssertTrue(ITGlossary.matches(in: text, limit: 0).isEmpty)
+    }
 }

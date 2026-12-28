@@ -14,10 +14,13 @@ import CoreMedia
     @Published var demoIndex = 1
     @Published var useModel = true
     @Published var fastCaptions = true
+    @Published var quickChinese = false
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var audio = AudioSnapshot()
     @Published private(set) var transcript = Transcript()
     @Published private(set) var replies: [Reply] = []
+    @Published private(set) var replyPin = ReplyPin()
+    @Published private(set) var previewTranslation = PreviewTranslation()
     @Published private(set) var replySource = "固定句库"
     @Published private(set) var speechStatus = "未检查"
     @Published private(set) var translationStatus = "未检查"
@@ -41,6 +44,7 @@ import CoreMedia
     private var resultTask: Task<Void, Never>?
     private var cleanupTask: Task<Void, Never>?
     private var generationTask: Task<Void, Never>?
+    private var previewTask: Task<Void, Never>?
     private var translations: [WorkToken: Task<Void, Never>] = [:]
     private var resourceTask: Task<Void, Never>?
     private var resourceID: UUID?
@@ -52,6 +56,15 @@ import CoreMedia
         return "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
     }
     var demo: DemoLine { DemoLine.lines[demoIndex % DemoLine.lines.count] }
+    var currentReply: ReplySnapshot? {
+        guard let row = transcript.segments.last else { return nil }
+        return ReplySnapshot(row: row, replies: replies, source: replySource)
+    }
+    var visibleReply: ReplySnapshot? { replyPin.visible(current: currentReply) }
+    func toggleReplyPin() {
+        if replyPin.snapshot != nil { replyPin.clear() }
+        else if let currentReply { replyPin.pin(currentReply) }
+    }
     func switchMode(_ newMode: Mode) {
         guard !busy else { return }
         clear(); mode = newMode; authorized = false; errorMessage = nil
@@ -162,7 +175,7 @@ import CoreMedia
     }
     func start() {
         guard mode != .demo, authorized, !busy else { return }
-        stopTextWork(); transcript.clear(); replies = []; replySource = "固定句库"
+        stopTextWork(); transcript.clear(); replyPin.clear(); replies = []; replySource = "固定句库"
         translationMS = nil; generationMS = nil
         errorMessage = nil; translationError = nil; generationError = nil
         let id = UUID(); runID = id; phase = .preparing
@@ -240,13 +253,55 @@ import CoreMedia
         guard runID == event.session, phase == .running, capture.isAccepting else { return }
         let before = transcript.segments.last.map { ($0.id, $0.revision) }
         let elapsed = captureStart.map { ProcessInfo.processInfo.systemUptime - $0 }
-        // accept publishes provisional Japanese on every revision. Only finalized
-        // segments issue a work token for translation and suggested replies.
-        guard let token = transcript.accept(event, elapsed: elapsed) else { return }
-        cancelRetiredTranslations()
-        translate(token)
-        if let latest = transcript.segments.last, before?.0 != latest.id || before?.1 != latest.revision {
-            updateReplies(latest)
+        // Provisional translation has its own revision token and never writes a final row.
+        let token = transcript.accept(event, elapsed: elapsed)
+        replyPin.reconcile(transcript.segments)
+        if let token {
+            cancelRetiredTranslations()
+            translate(token)
+            if let latest = transcript.segments.last, before?.0 != latest.id || before?.1 != latest.revision {
+                updateReplies(latest)
+            }
+        }
+        syncPreview()
+    }
+    private func cancelPreview() {
+        previewTranslation.clear()
+        // Keep the task handle until its actual exit; a cancelled system request may still finish.
+        previewTask?.cancel()
+    }
+    private func syncPreview() {
+        guard quickChinese, phase == .running, capture.isAccepting,
+              translationStatus == "已安装", let id = runID,
+              transcript.provisional.count >= 6 else {
+            if previewTranslation.token != nil { cancelPreview() }
+            return
+        }
+        if previewTranslation.revise(session: id, japanese: transcript.provisional) {
+            previewTask?.cancel()
+        }
+        schedulePreviewIfIdle()
+    }
+    private func schedulePreviewIfIdle() {
+        guard quickChinese, phase == .running, capture.isAccepting,
+              translationStatus == "已安装", translations.isEmpty, previewTask == nil,
+              let token = previewTranslation.token, token.session == runID,
+              !previewTranslation.attempted else { return }
+        previewTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.previewTask = nil; self.schedulePreviewIfIdle() }
+            do {
+                try await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled, self.phase == .running, self.capture.isAccepting,
+                      self.runID == token.session, self.translations.isEmpty,
+                      self.previewTranslation.begin(token) else { return }
+                let output = try await self.translator.translate(token.japanese)
+                guard !Task.isCancelled, self.phase == .running, self.capture.isAccepting,
+                      self.runID == token.session else { return }
+                self.previewTranslation.complete(token, chinese: output)
+            } catch {
+                // A speculative failure never marks a stable translation as failed.
+            }
         }
     }
     private func cancelRetiredTranslations() {
@@ -255,9 +310,10 @@ import CoreMedia
     private func translate(_ token: WorkToken) {
         guard translations[token] == nil, let row = transcript.row(for: token) else { return }
         let text = row.japanese
+        cancelPreview() // final translations always take precedence over speculation
         translations[token] = Task { [weak self] in
             guard let self else { return }
-            defer { self.translations.removeValue(forKey: token) }
+            defer { self.translations.removeValue(forKey: token); self.syncPreview() }
             let started = ProcessInfo.processInfo.systemUptime
             do {
                 let translated = try await self.translator.translate(text)
@@ -300,6 +356,7 @@ import CoreMedia
         }
     }
     private func stopTextWork() {
+        cancelPreview()
         transcript.stop()
         for task in translations.values { task.cancel() }; translations.removeAll()
         generationTask?.cancel(); generationTask = nil
@@ -323,7 +380,7 @@ import CoreMedia
         } else if phase != .stopping { phase = .idle }
     }
     func clear() {
-        stop(); transcript.clear(); replies = []; replySource = "固定句库"
+        stop(); transcript.clear(); replyPin.clear(); replies = []; replySource = "固定句库"
         translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
     }
     func background() {
