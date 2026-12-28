@@ -70,6 +70,7 @@ struct Transcript: Sendable {
     private(set) var provisional: String = ""
     private(set) var timing = CaptionTiming()
     private(set) var events = RecognitionCounters()
+    private var indexByID: [UUID: Int] = [:]
     private var provisionalSpan: AudioSpan?
     // All finalized rows remain in memory for this meeting. No disk persistence.
 
@@ -85,8 +86,7 @@ struct Transcript: Sendable {
     /// Explicit text-only retry after a stop. Never enables audio capture.
     mutating func resumeTextWork() { if session == nil { session = UUID() } }
     mutating func clear() {
-        stop(); segments.removeAll()
-        timing = CaptionTiming(); events = RecognitionCounters()
+        self = Transcript()
     }
     mutating func accept(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> WorkToken? {
         guard session == event.session, event.span.valid else { return nil }
@@ -143,10 +143,13 @@ struct Transcript: Sendable {
         if !overlapping.isEmpty {
             // An authoritative wider final range replaces covered rows, not concatenated text.
             guard overlapping.allSatisfy({ event.span.start <= segments[$0].span.start && event.span.end >= segments[$0].span.end }) else { return nil }
-            for index in overlapping.reversed() { segments.remove(at: index) }
+            for index in overlapping { indexByID.removeValue(forKey: segments[index].id) }
         }
         let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0)
-        segments.insert(row, at: first)
+        // The normal append updates only one index. A late insertion or a
+        // replacement shifts the suffix, so rebuild only that part.
+        segments.replaceSubrange(overlapping, with: CollectionOfOne(row))
+        for index in first..<segments.count { indexByID[segments[index].id] = index }
         return token(for: row)
     }
     private func firstEnding(after time: Int64) -> Int {
@@ -161,20 +164,21 @@ struct Transcript: Sendable {
     func token(for row: Segment) -> WorkToken? {
         session.map { WorkToken(session: $0, segment: row.id, revision: row.revision) }
     }
-    func matches(_ token: WorkToken) -> Bool {
-        session == token.session && segments.contains { $0.id == token.segment && $0.revision == token.revision }
+    private func index(for token: WorkToken) -> Int? {
+        guard session == token.session, let index = indexByID[token.segment],
+              segments[index].revision == token.revision else { return nil }
+        return index
     }
-    func row(for token: WorkToken) -> Segment? {
-        guard matches(token) else { return nil }
-        return segments.first { $0.id == token.segment }
-    }
+    func matches(_ token: WorkToken) -> Bool { index(for: token) != nil }
+    func row(for token: WorkToken) -> Segment? { index(for: token).map { segments[$0] } }
+    func row(id: UUID) -> Segment? { indexByID[id].map { segments[$0] } }
     mutating func complete(_ token: WorkToken, _ result: TranslationState) -> Bool {
-        guard matches(token), let index = segments.firstIndex(where: { $0.id == token.segment }) else { return false }
+        guard let index = index(for: token) else { return false }
         guard segments[index].translation == .pending else { return false }
         segments[index].translation = result; return true
     }
     mutating func retry(_ id: UUID) -> WorkToken? {
-        guard session != nil, let index = segments.firstIndex(where: { $0.id == id }), case .failed = segments[index].translation else { return nil }
+        guard session != nil, let index = indexByID[id], case .failed = segments[index].translation else { return nil }
         segments[index].revision += 1; segments[index].translation = .pending
         return token(for: segments[index])
     }
@@ -187,7 +191,8 @@ struct InputIdentity: Equatable, Sendable {
 }
 struct RouteGuard: Sendable {
     let expected: InputIdentity
-    func permits(_ actual: [InputIdentity]) -> Bool { actual == [expected] }
+    func permits(_ actual: InputIdentity?) -> Bool { actual == expected }
+    func permits(_ actual: [InputIdentity]) -> Bool { actual.count == 1 && permits(actual.first) }
 }
 
 
@@ -245,20 +250,32 @@ struct RecognitionCounters: Sendable {
 /// Final translations wait in FIFO order; no row is silently discarded.
 /// A cancelled SDK task retains its active slot until it actually exits.
 struct TranslationWorkQueue: Sendable {
-    private(set) var pending: [WorkToken] = []
+    private(set) var pending: ArraySlice<WorkToken> = []
+    private var queued: Set<WorkToken> = []
     private(set) var inFlight: Set<WorkToken> = []
     var isEmpty: Bool { pending.isEmpty && inFlight.isEmpty }
     @discardableResult mutating func enqueue(_ token: WorkToken) -> Bool {
-        guard !pending.contains(token), !inFlight.contains(token) else { return false }
-        pending.append(token); return true
+        guard !inFlight.contains(token), queued.insert(token).inserted else { return false }
+        pending.append(token)
+        return true
     }
     mutating func next() -> WorkToken? {
-        guard inFlight.count < 2, !pending.isEmpty else { return nil }
-        let token = pending.removeFirst(); inFlight.insert(token); return token
+        guard inFlight.count < 2, let token = pending.popFirst() else { return nil }
+        queued.remove(token)
+        // Release consumed storage periodically, without shifting every dequeue.
+        if pending.isEmpty { pending = [] }
+        else if pending.startIndex >= 256 && pending.startIndex >= pending.count {
+            pending = ArraySlice(Array(pending))
+        }
+        inFlight.insert(token)
+        return token
     }
     mutating func finish(_ token: WorkToken) { inFlight.remove(token) }
-    mutating func discardPending(keeping valid: (WorkToken) -> Bool) { pending = pending.filter(valid) }
-    mutating func clearPending() { pending.removeAll() }
+    mutating func discardPending(keeping valid: (WorkToken) -> Bool) {
+        pending = ArraySlice(pending.filter(valid))
+        queued = Set(pending)
+    }
+    mutating func clearPending() { pending = []; queued.removeAll() }
 }
 
 /// Worker-side measurements; publish only sampled scalar summaries to the UI.

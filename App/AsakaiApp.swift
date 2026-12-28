@@ -83,17 +83,17 @@ struct MeetingView: View {
     private var scheme: ColorScheme? { appearance == "dark" ? .dark : appearance == "light" ? .light : nil }
     private var active: Bool { model.phase != .idle }
     private var hasHistory: Bool { !model.transcript.segments.isEmpty }
-    private var canStart: Bool { !model.busy && model.speechStatus == "已安装" }
+    private var canStart: Bool { model.canStart }
     private var resourceLabel: String {
         if model.checkingResources || model.preparingTranslation { return "正在准备／检查资源" }
         return model.languageReady ? "资源已就绪" : "语言资源待准备"
     }
     private var startHint: String {
         if model.checkingResources || model.preparingTranslation { return "正在准备资源…" }
-        if model.speechStatus != "已安装" { return "请先准备日语识别资源" }
+        if !model.speechStatus.isReady { return "请先准备日语识别资源" }
         if !model.authorized { return "请先确认音源授权" }
         if model.busy { return "正在处理任务…" }
-        return model.translationStatus == "已安装" ? "已准备就绪" : "中文资源未就绪，仍可使用日语字幕"
+        return model.translationStatus.isReady ? "已准备就绪" : "中文资源未就绪，仍可使用日语字幕"
     }
     var body: some View {
         GeometryReader { geo in
@@ -131,9 +131,9 @@ struct MeetingView: View {
         .sheet(item: $tool) { item in toolView(item).preferredColorScheme(scheme).tint(accent) }
         .alert("开始新会议", isPresented: $confirmStart) {
             Button("取消", role: .cancel) {}
-            Button(hasHistory ? "确认并清除上一场" : "确认并开始") { model.authorized = true; startNow() }
+            Button(hasHistory ? "确认并开始新会议" : "确认并开始") { model.authorized = true; startNow() }
         } message: {
-            Text("请确认有权处理所选音源（\(model.kind.rawValue)）。" + (hasHistory ? "\n开始将清除上一场全部内存字幕和回答。" : "\n只有确认后才会开启采集。"))
+            Text("请确认有权处理所选音源（\(model.kind.rawValue)）。" + (hasHistory ? "\n成功开始后将清除上一场字幕和回答。启动失败会保留上一场。" : "\n只有确认后才会开启采集。"))
         }
         .alert("清空本场字幕？", isPresented: $confirmClear) {
             Button("取消", role: .cancel) {}
@@ -192,7 +192,7 @@ struct MeetingView: View {
                         Label("开始会议", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                     }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!canStart || !model.authorized)
                     Text(startHint).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                    if model.permissionStatus.contains("拒绝") {
+                    if model.permissionStatus == .denied {
                         Button("打开系统设置恢复权限") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                         }
@@ -452,8 +452,8 @@ struct MeetingView: View {
                 Section("字幕速度") { speedControls }
                 Section("回答助手") {
                     Toggle("显示回答建议", isOn: $showReplies)
-                    LabeledContent("回答方式", value: useModel && model.modelStatus.hasPrefix("可用") ? "设备端选句" : "固定话术")
-                    if model.modelStatus.hasPrefix("可用") { Toggle("智能选句", isOn: $useModel).disabled(model.busy) }
+                    LabeledContent("回答方式", value: useModel && model.modelStatus.isReady ? "设备端选句" : "固定话术")
+                    if model.modelStatus.isReady { Toggle("智能选句", isOn: $useModel).disabled(model.busy) }
                     else { Text("Apple 智能暂不可用；固定话术仍可使用。").font(.caption).foregroundStyle(.secondary) }
                     Toggle("显示 IT 术语（竖屏）", isOn: $showTerms)
                     Button("IT 术语词库") { tool = .glossary }
@@ -607,15 +607,15 @@ private struct Resources: View {
         NavigationStack {
             Form {
                 Section("语言资源") {
-                    LabeledContent("日语识别", value: model.speechStatus)
-                    LabeledContent("中文翻译", value: model.translationStatus)
-                    if model.speechStatus != "已安装" { Button("准备日语资源") { model.refreshResources(downloadSpeech: true) }.disabled(model.busy) }
-                    if model.translationStatus != "已安装" { Button("准备日中翻译") { preparing = true }.disabled(model.busy) }
+                    LabeledContent("日语识别", value: model.speechStatus.label)
+                    LabeledContent("中文翻译", value: model.translationStatus.label)
+                    if !model.speechStatus.isReady { Button("准备日语资源") { model.refreshResources(downloadSpeech: true) }.disabled(model.busy) }
+                    if !model.translationStatus.isReady { Button("准备日中翻译") { preparing = true }.disabled(model.busy) }
                     Button("重新检查") { model.refreshResources() }.disabled(model.busy)
                 }
                 Section("回答与权限") {
-                    LabeledContent("Apple Intelligence", value: model.modelStatus)
-                    LabeledContent("麦克风", value: model.permissionStatus)
+                    LabeledContent("Apple Intelligence", value: model.modelStatus.label)
+                    LabeledContent("麦克风", value: model.permissionStatus.rawValue)
                     Text("首次下载需要网络。生成模型不可用不影响基础字幕与固定话术。").font(.footnote)
                 }
                 if let error = model.translationError { Text(error).foregroundStyle(.orange) }
@@ -625,7 +625,7 @@ private struct Resources: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("日语 → 简体中文").font(.title2.bold())
                         Text("仅准备系统语言资源，不提交会议文本。首次下载需网络。")
-                        Text(model.translationStatus)
+                        Text(model.translationStatus.label)
                         if model.preparingTranslation { ProgressView() }
                         if let error = model.translationError { Text(error).foregroundStyle(.orange) }
                         Button("关闭") { preparing = false }.buttonStyle(.bordered); Spacer()
@@ -669,7 +669,7 @@ private struct MeterTool: View {
                     Text("只测音量，不识别、不保存音频。").font(.caption)
                 }
                 if let error = meter.errorMessage { Text(error).foregroundStyle(.orange) }
-                if meter.permissionStatus.contains("拒绝") {
+                if meter.permissionStatus == .denied {
                     Button("打开系统设置") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
                 }
             }.navigationTitle("音源测试")
@@ -715,7 +715,7 @@ struct DiagnosticsView: View {
     @ViewBuilder private func latencyRows(_ title: String, window: LatencyWindow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline.weight(.semibold))
-            Text("平均 \(ms(window.mean)) · P50 \(ms(window.percentile(0.50))) · P95 \(ms(window.percentile(0.95))")
+            Text("平均 \(ms(window.mean)) · P50 \(ms(window.percentile(0.50))) · P95 \(ms(window.percentile(0.95)))")
                 .font(.caption).foregroundStyle(.secondary)
             Text("最近 \(window.samples.count) / 累计 \(window.totalCount) 次").font(.caption2).foregroundStyle(.secondary)
         }
@@ -724,10 +724,10 @@ struct DiagnosticsView: View {
         NavigationStack {
             List {
                 Section("资源与权限") {
-                    LabeledContent("识别", value: model.speechStatus)
-                    LabeledContent("翻译", value: model.translationStatus)
-                    LabeledContent("生成", value: model.modelStatus)
-                    LabeledContent("麦克风", value: model.permissionStatus)
+                    LabeledContent("识别", value: model.speechStatus.label)
+                    LabeledContent("翻译", value: model.translationStatus.label)
+                    LabeledContent("生成", value: model.modelStatus.label)
+                    LabeledContent("麦克风", value: model.permissionStatus.rawValue)
                     Button("重新检查") { model.refreshResources() }.disabled(model.busy)
                 }
                 Section("本次日语出字") {
@@ -759,8 +759,8 @@ struct DiagnosticsView: View {
                     LabeledContent("历史行数", value: "\(model.transcript.segments.count)")
                     LabeledContent("结果最晚音频位置", value: String(format: "%.1f s", events.latestAudioEnd))
                     LabeledContent("末次结果到达时间", value: events.latestCallbackAt.map { String(format: "%.1f s", $0) } ?? "未收到")
-                    LabeledContent("待翻译 / 执行中", value: "\(model.translationWork.pending.count) / \(model.translationWork.inFlight.count)")
-                    if model.translationWork.pending.count >= 8 { Text("正式译文正在排队；原日语已保留。").foregroundStyle(.orange).font(.caption) }
+                    LabeledContent("待翻译 / 执行中", value: "\(model.pendingCount) / \(model.inFlightCount)")
+                    if model.pendingCount >= 8 { Text("正式译文正在排队；原日语已保留。").foregroundStyle(.orange).font(.caption) }
                     if metrics.quietSeconds >= 3 { Text("检测到持续低电平；检查接线、音量或是否存在真实静音。").foregroundStyle(.orange).font(.caption) }
                     if metrics.nearClipSamples > 0 { Text("曾采样到接近满幅的峰值；可能过载，适当降低输出音量。").foregroundStyle(.orange).font(.caption) }
                     Text("音频数据为最近一次约 100 ms 间隔的采样汇总；峰值可能漏掉瞬时尖峰。识别回调只统计有效时间范围，定稿接纳包含修订；差值不等同于丢句，静音也会产生时间差。").font(.caption)

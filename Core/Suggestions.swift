@@ -80,8 +80,8 @@ struct ReplyPin: Sendable {
     mutating func pin(_ value: ReplySnapshot) { snapshot = value }
     mutating func clear() { snapshot = nil }
     // Keep the original question while it remains valid in this meeting; clear on correction or replacement.
-    mutating func reconcile(_ rows: [Segment]) {
-        if let snapshot, !rows.contains(where: { $0.id == snapshot.rowID && $0.japanese == snapshot.question }) { clear() }
+    mutating func reconcile(_ transcript: Transcript) {
+        if let snapshot, transcript.row(id: snapshot.rowID)?.japanese != snapshot.question { clear() }
     }
     func visible(current: ReplySnapshot?) -> ReplySnapshot? { snapshot ?? current }
 }

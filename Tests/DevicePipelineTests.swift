@@ -71,7 +71,7 @@ final class DevicePipelineTests: XCTestCase {
         }
         await MainActor.run {
             XCTAssertFalse(model.busy)
-            XCTAssertEqual(model.translationStatus, "已安装")
+            XCTAssertEqual(model.translationStatus, .installed)
             XCTAssertNil(model.translationError)
         }
     }
@@ -87,8 +87,116 @@ final class DevicePipelineTests: XCTestCase {
         await MainActor.run {
             XCTAssertFalse(model.busy)
             XCTAssertNil(model.translationError)
-            XCTAssertEqual(model.translationStatus, "已安装")
+            XCTAssertEqual(model.translationStatus, .installed)
         }
+    }
+
+    @MainActor func testCancelledStartKeepsPreviousMeetingIdentity() async {
+        let model = MeetingModel()
+        let originalID = model.meetingID
+        model.authorized = true
+        model.start()
+        // No suspension before stop: the permission request must never run.
+        model.stop()
+        XCTAssertEqual(model.meetingID, originalID)
+        XCTAssertNil(model.transcript.session)
+        XCTAssertFalse(model.authorized)
+        XCTAssertFalse(model.busy)
+    }
+
+    @MainActor func testFailedStartKeepsHistoryUntilSuccessfulCapture() async throws {
+        var previous = Transcript()
+        let id = previous.begin()
+        let token = try XCTUnwrap(previous.accept(.init(session: id, span: .init(start: 0, end: 10),
+                                                       text: "前回", final: true)))
+        XCTAssertTrue(previous.complete(token, .translated("上一场")))
+        previous.stop()
+        let model = MeetingModel(transcript: previous)
+        let oldID = model.meetingID
+        model.authorized = true
+        let failed = model.start { _ in throw AppFailure("USB unavailable") }
+        await failed?.value
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertEqual(model.meetingID, oldID)
+        XCTAssertEqual(model.transcript.segments, previous.segments)
+        XCTAssertFalse(model.authorized)
+        model.authorized = true
+        let opened = model.start { _ in AudioSnapshot() }
+        await opened?.value
+        XCTAssertEqual(model.phase, .running)
+        XCTAssertNotEqual(model.meetingID, oldID)
+        XCTAssertTrue(model.transcript.segments.isEmpty)
+        XCTAssertNotNil(model.transcript.session)
+        model.stop()
+    }
+
+    func testUnavailableTranslationDoesNotEnablePreview() async {
+        let model = await MeetingModel()
+        await model.prepareTranslationResources { .unsupported }
+        await MainActor.run {
+            XCTAssertFalse(model.translationStatus.isReady)
+            XCTAssertFalse(model.languageReady)
+            XCTAssertNotNil(model.translationError)
+        }
+        await model.prepareTranslationResources { .installed }
+        await MainActor.run {
+            XCTAssertTrue(model.translationStatus.isReady)
+            XCTAssertFalse(model.languageReady) // Speech is still unchecked.
+            XCTAssertFalse(model.modelStatus.isReady)
+            XCTAssertFalse(model.canStart)
+        }
+    }
+
+    func testCaptureGateCannotReopenAfterInterruption() {
+        let gate = CaptureGate()
+        XCTAssertTrue(gate.isOpen())
+        XCTAssertTrue(gate.close())
+        XCTAssertFalse(gate.isOpen())
+        XCTAssertFalse(gate.close())
+        XCTAssertFalse(gate.isOpen())
+    }
+
+    func testCapturePoolSeparatesLiveFramesAndReusesReleasedStorage() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let pool = try AudioBufferPool(format: format, capacity: 128, count: 2)
+        let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 128))
+        input.frameLength = 128
+        let channels = try XCTUnwrap(input.floatChannelData)
+        for i in 0..<128 { channels[0][i] = 0.25; channels[1][i] = -0.75 }
+        let first = try XCTUnwrap(pool.copy(input))
+        channels[1][0] = 0
+        let second = try XCTUnwrap(pool.copy(input))
+        XCTAssertFalse(first === second)
+        XCTAssertEqual(first.floatChannelData?[1][0], -0.75)
+        XCTAssertEqual(second.floatChannelData?[1][0], 0)
+        XCTAssertNil(pool.copy(input))
+        let submitted = try XCTUnwrap(AudioBufferPool.detachedCopy(first))
+        pool.recycle(first)
+        input.frameLength = 32
+        let reused = try XCTUnwrap(pool.copy(input))
+        XCTAssertTrue(reused === first)
+        XCTAssertEqual(submitted.frameLength, 128)
+        XCTAssertEqual(submitted.floatChannelData?[1][0], -0.75)
+        XCTAssertEqual(reused.frameLength, 32)
+        XCTAssertEqual(reused.floatChannelData?[1][0], 0)
+    }
+
+    func testCapturePoolRejectsFormatChangeAndHandlesLargeFrames() throws {
+        let mono = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let other = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let pool = try AudioBufferPool(format: mono, capacity: 128, count: 1)
+        let wrong = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: other, frameCapacity: 128))
+        wrong.frameLength = 128
+        XCTAssertNil(pool.copy(wrong))
+        let large = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 256))
+        large.frameLength = 256
+        for i in 0..<256 { large.floatChannelData?[0][i] = 0.5 }
+        let copy = try XCTUnwrap(pool.copy(large))
+        XCTAssertEqual(copy.frameLength, 256)
+        XCTAssertEqual(AudioCapture.level(copy), -6.02, accuracy: 0.01)
+        pool.recycle(copy)
+        large.frameLength = 64
+        XCTAssertNotNil(pool.copy(large))
     }
 }
 #endif

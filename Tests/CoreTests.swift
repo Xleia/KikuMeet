@@ -198,10 +198,10 @@ final class CoreTests: XCTestCase {
         _ = t.accept(event(id, 100, 200, "次の話題", false))
         XCTAssertEqual(pin.visible(current: nil), snapshot)
         _ = t.accept(event(id, 100, 200, "次の話題です。"))
-        pin.reconcile(t.segments)
+        pin.reconcile(t)
         XCTAssertEqual(pin.visible(current: nil), snapshot)
         _ = t.accept(event(id, 0, 100, "本日中に対応は不要です。"))
-        pin.reconcile(t.segments)
+        pin.reconcile(t)
         XCTAssertNil(pin.snapshot)
     }
     func testPinnedReplySurvivesLongHistoryAndExplicitReset() throws {
@@ -212,10 +212,10 @@ final class CoreTests: XCTestCase {
         var pin = ReplyPin(); pin.pin(snapshot)
         pin.clear(); XCTAssertNil(pin.snapshot); pin.pin(snapshot)
         for i in 1...100 { _ = t.accept(event(id, Int64(i*100), Int64((i+1)*100), "報告です。")) }
-        pin.reconcile(t.segments)
+        pin.reconcile(t)
         XCTAssertEqual(pin.snapshot, snapshot)
         XCTAssertEqual(t.segments.count, 101)
-        t.clear(); pin.reconcile(t.segments)
+        t.clear(); pin.reconcile(t)
         XCTAssertNil(pin.snapshot)
     }
     func testPreviewTranslationRevisionAndSessionIsolation() throws {
@@ -363,5 +363,60 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(state.following)
         state.goToLatest()
         XCTAssertTrue(state.following)
+    }
+
+    func testLongMeetingOutOfOrderCompletionAndReplacement() throws {
+        var t = Transcript()
+        let id = t.begin()
+        var tokens: [WorkToken] = []
+        for i in 1...5_000 {
+            let start = Int64(i * 10)
+            tokens.append(try XCTUnwrap(t.accept(event(id, start, start + 10, "行\(i)"))))
+        }
+        let first = try XCTUnwrap(t.accept(event(id, 0, 10, "先頭")))
+        let merged = try XCTUnwrap(t.accept(event(id, 20, 50, "統合")))
+        XCTAssertFalse(t.matches(tokens[1]))
+        XCTAssertNil(t.row(for: tokens[3]))
+        XCTAssertFalse(t.complete(tokens[2], .translated("旧")))
+        XCTAssertTrue(t.complete(merged, .translated("合并")))
+        XCTAssertTrue(t.complete(first, .failed("retry")))
+        let retry = try XCTUnwrap(t.retry(first.segment))
+        XCTAssertFalse(t.complete(first, .translated("旧")))
+        XCTAssertTrue(t.complete(retry, .translated("首行")))
+        for i in tokens.indices.reversed() where !(1...3).contains(i) {
+            XCTAssertEqual(t.row(for: tokens[i])?.japanese, "行\(i+1)")
+            XCTAssertTrue(t.complete(tokens[i], .translated("译\(i+1)")))
+        }
+        XCTAssertEqual(t.segments.count, 4_999)
+        XCTAssertEqual(t.segments[2].translation, .translated("合并"))
+        XCTAssertEqual(t.segments.last?.translation, .translated("译5000"))
+        t.clear()
+        t.resumeTextWork()
+        XCTAssertNil(t.retry(first.segment))
+        XCTAssertNil(t.row(for: merged))
+    }
+
+    func testTranslationBacklogSurvivesCompactionCancellationAndRestart() throws {
+        var queue = TranslationWorkQueue()
+        let id = UUID()
+        let tokens = (0..<5_000).map { _ in WorkToken(session: id, segment: UUID(), revision: 0) }
+        for token in tokens { XCTAssertTrue(queue.enqueue(token)) }
+        for token in tokens.prefix(3000) {
+            XCTAssertEqual(queue.next(), token)
+            queue.finish(token)
+        }
+        XCTAssertFalse(queue.enqueue(tokens[4000]))
+        queue.discardPending { $0 != tokens[3000] }
+        XCTAssertTrue(queue.enqueue(tokens[3000]))
+        XCTAssertEqual(queue.next(), tokens[3001])
+        XCTAssertEqual(queue.next(), tokens[3002])
+        queue.clearPending()
+        XCTAssertTrue(queue.enqueue(tokens[4000]))
+        XCTAssertNil(queue.next())
+        queue.finish(tokens[3001])
+        XCTAssertEqual(queue.next(), tokens[4000])
+        queue.finish(tokens[3002])
+        queue.finish(tokens[4000])
+        XCTAssertTrue(queue.isEmpty)
     }
 }

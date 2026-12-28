@@ -2,6 +2,7 @@ import AVFoundation
 import Speech
 import Foundation
 import os
+import Synchronization
 
 struct AppFailure: LocalizedError {
     let message: String
@@ -16,16 +17,72 @@ struct AudioSnapshot: Sendable {
     var level: Double { metrics.rmsDB }
 }
 
-/// Only the tap and the serial worker share this gate. A route notification closes it
-/// synchronously, before dispatching the UI stop. The tap also checks the current input.
-private final class CaptureGate: @unchecked Sendable {
+/// Closing is idempotent and never waits for the main actor on the tap.
+final class CaptureGate: Sendable {
+    private let open = Atomic<Bool>(true)
+    func isOpen() -> Bool { open.load(ordering: .acquiring) }
+    @discardableResult func close() -> Bool { open.exchange(false, ordering: .acquiringAndReleasing) }
+}
+
+/// A buffer belongs exclusively to the tap, the FIFO, or the worker. Only the
+/// free list is shared. Never return an AnalyzerInput's backing storage here.
+final class AudioBufferPool: @unchecked Sendable {
     private let lock = NSLock()
-    private var open = true
-    func isOpen() -> Bool { lock.lock(); defer { lock.unlock() }; return open }
-    @discardableResult func close() -> Bool {
-        lock.lock(); defer { lock.unlock() }; let was = open; open = false; return was
+    private let format: AVAudioFormat
+    private let capacity: AVAudioFrameCount
+    private var available: [AVAudioPCMBuffer] = []
+
+    init(format: AVAudioFormat, capacity: AVAudioFrameCount, count: Int) throws {
+        self.format = format
+        self.capacity = capacity
+        available.reserveCapacity(count)
+        for _ in 0..<count {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+                throw AppFailure("音频缓冲区分配失败")
+            }
+            available.append(buffer)
+        }
+    }
+
+    func copy(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard source.format == format, source.frameLength > 0 else { return nil }
+        // The system may deliver more frames than requested. Never truncate.
+        if source.frameLength > capacity { return Self.detachedCopy(source) }
+        lock.lock()
+        let destination = available.popLast()
+        lock.unlock()
+        guard let destination else { return nil }
+        guard Self.copySamples(source, to: destination) else { recycle(destination); return nil }
+        return destination
+    }
+
+    func recycle(_ buffer: AVAudioPCMBuffer) {
+        guard buffer.frameCapacity == capacity else { return }
+        lock.lock()
+        available.append(buffer)
+        lock.unlock()
+    }
+
+    static func detachedCopy(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let destination = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: source.frameLength),
+              copySamples(source, to: destination) else { return nil }
+        return destination
+    }
+
+    private static func copySamples(_ source: AVAudioPCMBuffer, to destination: AVAudioPCMBuffer) -> Bool {
+        destination.frameLength = source.frameLength
+        let src = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
+        let dst = UnsafeMutableAudioBufferListPointer(destination.mutableAudioBufferList)
+        guard src.count == dst.count else { return false }
+        for i in src.indices {
+            guard let a = src[i].mData, let b = dst[i].mData,
+                  src[i].mDataByteSize <= dst[i].mDataByteSize else { return false }
+            memcpy(b, a, Int(src[i].mDataByteSize))
+        }
+        return true
     }
 }
+
 private struct OwnedBuffer: @unchecked Sendable { let value: AVAudioPCMBuffer }
 private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat? }
 
@@ -48,8 +105,8 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
     }
     nonisolated private static func matches(_ rule: RouteGuard) -> Bool {
         let ports = AVAudioSession.sharedInstance().currentRoute.inputs
-        let ids = ports.compactMap(identity)
-        return ports.count == ids.count && rule.permits(ids)
+        guard ports.count == 1, let port = ports.first else { return false }
+        return rule.permits(identity(port))
     }
     func start(kind: InputKind, target: AVAudioFormat?,
                input: AsyncStream<AnalyzerInput>.Continuation?,
@@ -75,7 +132,10 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 throw AppFailure("无法转换当前音源格式，请更换输入设备。")
             }
             let localGate = CaptureGate(); gate = localGate
-            let (stream, continuation) = AsyncStream<OwnedBuffer>.makeStream(bufferingPolicy: .bufferingOldest(24))
+            let depth = 24
+            // One extra buffer for the worker and one for the tap.
+            let pool = try AudioBufferPool(format: format, capacity: 4096, count: depth + 2)
+            let (stream, continuation) = AsyncStream<OwnedBuffer>.makeStream(bufferingPolicy: .bufferingOldest(depth))
             frames = continuation
             let fail: @Sendable (String) -> Void = Self.failureHandler(gate: localGate, handler: onFailure)
             let center = NotificationCenter.default
@@ -83,7 +143,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil, using: Self.notificationHandler("音频中断：已停止，请手动重新开始。", fail: fail)))
             observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil, using: Self.notificationHandler("音频服务已重置，请手动重新开始。", fail: fail)))
             observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: newEngine, queue: nil, using: Self.notificationHandler("音频配置改变，已停止。请重新核验输入。", fail: fail)))
-            node.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(rule: rule, gate: localGate, continuation: continuation, fail: fail))
+            node.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(rule: rule, gate: localGate, pool: pool, continuation: continuation, fail: fail))
             tapInstalled = true
             newEngine.prepare(); try newEngine.start()
             guard localGate.isOpen(), Self.matches(rule) else { throw AppFailure("启动时输入发生变化，已停止。") }
@@ -96,7 +156,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                     onMetrics(value)
                 }
             }
-            worker = Self.consume(stream, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, meter: meter, fail: fail)
+            worker = Self.consume(stream, pool: pool, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, meter: meter, fail: fail)
             return AudioSnapshot(input: "\(port.portName) [\(port.portType.rawValue)]", rate: format.sampleRate, channels: Int(format.channelCount))
         } catch { stop(); throw error }
     }
@@ -128,25 +188,29 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             }
         }
     }
-    nonisolated private static func tap(rule: RouteGuard, gate: CaptureGate, continuation: AsyncStream<OwnedBuffer>.Continuation, fail: @escaping @Sendable (String) -> Void) -> AVAudioNodeTapBlock {
+    nonisolated private static func tap(rule: RouteGuard, gate: CaptureGate, pool: AudioBufferPool, continuation: AsyncStream<OwnedBuffer>.Continuation, fail: @escaping @Sendable (String) -> Void) -> AVAudioNodeTapBlock {
         { buffer, _ in
             guard gate.isOpen() else { return }
             guard matches(rule) else { fail("实际输入已变化，采集停止。"); return }
-            // AVAudioEngine owns the original buffer; copy before returning from its callback.
-            guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { fail("音频缓冲区分配失败"); return }
-            copy.frameLength = buffer.frameLength
-            let src = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
-            let dst = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
-            guard src.count == dst.count else { fail("音频格式变化"); return }
-            for i in 0..<src.count {
-                guard let a = src[i].mData, let b = dst[i].mData, src[i].mDataByteSize <= dst[i].mDataByteSize else { fail("音频缓冲区无效"); return }
-                memcpy(b, a, Int(src[i].mDataByteSize))
+            guard buffer.frameLength > 0 else { return }
+            guard let copy = pool.copy(buffer) else {
+                fail("音频格式变化或缓冲区不可用，已停止。")
+                return
             }
-            guard gate.isOpen() else { return }
-            if case .dropped = continuation.yield(OwnedBuffer(value: copy)) { fail("音频处理积压，已停止以避免缺失字幕。") }
+            guard gate.isOpen() else { pool.recycle(copy); return }
+            switch continuation.yield(OwnedBuffer(value: copy)) {
+            case .enqueued: break
+            case .dropped:
+                pool.recycle(copy) // bufferingOldest rejects the incoming buffer
+                fail("音频处理积压，已停止以避免缺失字幕。")
+            case .terminated:
+                pool.recycle(copy)
+                fail("音频输入流已关闭，已停止。")
+            @unknown default: fail("音频输入流状态异常，已停止。")
+            }
         }
     }
-    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, meter: AsyncStream<AudioMetrics>.Continuation, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
+    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, pool: AudioBufferPool, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, meter: AsyncStream<AudioMetrics>.Continuation, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
         Task.detached(priority: .userInitiated) {
             defer { meter.finish() }
             var converter: AVAudioConverter?
@@ -156,6 +220,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 guard !Task.isCancelled, gate.isOpen() else { break }
                 guard matches(rule) else { fail("音源发生变化，已停止。"); break }
                 let buffer = frame.value
+                defer { pool.recycle(buffer) }
                 metrics.recordInput(frames: Int(buffer.frameLength), rate: buffer.format.sampleRate)
                 let now = ProcessInfo.processInfo.systemUptime
                 // Sample the level after the buffer is processed, not on the audio tap.
@@ -170,8 +235,13 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 guard let target = target.value, let input else { continue }
                 do {
                     let output: AVAudioPCMBuffer
-                    if buffer.format == target { output = buffer }
-                    else {
+                    if buffer.format == target {
+                        // The analyzer may retain this block after yield returns.
+                        guard let detached = AudioBufferPool.detachedCopy(buffer) else {
+                            throw AppFailure("无法复制识别输入")
+                        }
+                        output = detached
+                    } else {
                         if converter == nil { converter = AVAudioConverter(from: buffer.format, to: target) }
                         guard let converter, converter.inputFormat == buffer.format else { throw AppFailure("采样率或声道改变") }
                         output = try convert(buffer, using: converter)
