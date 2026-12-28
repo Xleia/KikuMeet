@@ -95,10 +95,21 @@
 			isa = PBXBuildFile;
 			fileRef = F24287891787464C7F484EF1;
 		};
+		2DA59AB0CE07D550BAE8C32C = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "DevicePipelineTests.swift";
+			sourceTree = "<group>";
+		};
+		519313D1C243F66C96B95B1E = {
+			isa = PBXBuildFile;
+			fileRef = 2DA59AB0CE07D550BAE8C32C;
+		};
 		F6FB9658C87709AAFF74B8AA = {
 			isa = PBXGroup;
 			children = (
 				F24287891787464C7F484EF1,
+				2DA59AB0CE07D550BAE8C32C,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -315,6 +326,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2586218131DC5DB243660AE7,
+				519313D1C243F66C96B95B1E,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

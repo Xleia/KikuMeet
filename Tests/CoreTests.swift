@@ -21,6 +21,46 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(t.accept(event(id, 0, 150, "古い", false)))
         XCTAssertEqual(t.provisional, "")
     }
+    func testShortPreviewsAppearBeforeTranslationAndFinalization() throws {
+        var t = Transcript()
+        let id = t.begin()
+        let first = event(id, 1_000_000, 1_250_000, "本日", false)
+        XCTAssertNil(t.accept(first, elapsed: 1.5))
+        XCTAssertEqual(t.provisional, "本日")
+        XCTAssertEqual(t.timing.firstTextCount, 2)
+        XCTAssertEqual(try XCTUnwrap(t.timing.firstTextMS), 500, accuracy: 0.01)
+        XCTAssertNil(t.accept(first, elapsed: 1.6))
+        XCTAssertNil(t.accept(event(id, 1_000_000, 1_700_000, "本日中", false), elapsed: 1.75))
+        XCTAssertEqual(t.provisional, "本日中")
+        XCTAssertEqual(t.timing.previewCount, 2)
+        XCTAssertEqual(try XCTUnwrap(t.timing.lastPreviewGapMS), 250, accuracy: 0.01)
+        XCTAssertTrue(t.segments.isEmpty)
+
+        let token = try XCTUnwrap(t.accept(event(id, 1_000_000, 2_000_000, "本日中です。"), elapsed: 2.5))
+        XCTAssertEqual(t.provisional, "")
+        XCTAssertEqual(t.row(for: token)?.translation, .pending)
+        XCTAssertEqual(try XCTUnwrap(t.timing.finalLagMS), 500, accuracy: 0.01)
+        XCTAssertNil(t.accept(event(id, 5_000_000, 5_400_000, "次に", false), elapsed: 5.5))
+        XCTAssertEqual(try XCTUnwrap(t.timing.lastPreviewGapMS), 250, accuracy: 0.01)
+    }
+
+    func testPreviewDiagnosticsIgnoreStaleResultsAndResetOnRestart() {
+        var t = Transcript()
+        let id = t.begin()
+        XCTAssertNotNil(t.accept(event(id, 0, 500_000, "はい"), elapsed: 1))
+        XCTAssertEqual(t.timing.firstTextCount, 2)
+        XCTAssertNil(t.accept(event(id, 0, 500_000, "古い", false), elapsed: 1.1))
+        XCTAssertEqual(t.timing.previewCount, 0)
+        t.stop()
+        XCTAssertEqual(t.timing.firstTextCount, 2)
+        _ = t.begin()
+        XCTAssertNil(t.accept(event(id, 0, 600_000, "旧会話", false), elapsed: 1.2))
+        XCTAssertNil(t.timing.firstTextMS)
+        XCTAssertNil(t.timing.finalLagMS)
+        XCTAssertEqual(t.timing.firstTextCount, 0)
+        XCTAssertEqual(t.timing.previewCount, 0)
+    }
+
     func testDuplicateVersusRealRepeat() {
         var t = Transcript(); let id = t.begin()
         XCTAssertNotNil(t.accept(event(id, 0, 100, "はい")))

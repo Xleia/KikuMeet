@@ -29,11 +29,39 @@ struct Segment: Identifiable, Equatable, Sendable {
     var translation: TranslationState = .pending
 }
 
+/// Timing of accepted text changes, using seconds since capture started.
+/// Keep only counters and timestamps, never a second copy of the transcript.
+struct CaptionTiming: Sendable {
+    private(set) var firstTextMS: Double?
+    private(set) var firstTextCount = 0
+    private(set) var previewCount = 0
+    private(set) var lastPreviewGapMS: Double?
+    private(set) var finalLagMS: Double?
+    private var lastPreviewAt: TimeInterval?
+
+    fileprivate mutating func record(_ event: RecognitionEvent, text: String, elapsed: TimeInterval) {
+        guard !text.isEmpty else { lastPreviewAt = nil; return }
+        if firstTextMS == nil {
+            firstTextMS = max(0, elapsed * 1000 - Double(event.span.start) / 1000)
+            firstTextCount = text.count
+        }
+        if event.final {
+            finalLagMS = max(0, elapsed * 1000 - Double(event.span.end) / 1000)
+            lastPreviewAt = nil
+        } else {
+            previewCount += 1
+            if let previous = lastPreviewAt { lastPreviewGapMS = max(0, elapsed - previous) * 1000 }
+            lastPreviewAt = elapsed
+        }
+    }
+}
+
 /// Value type; all mutations are serialized by the caller (MainActor in the app).
 struct Transcript: Sendable {
     private(set) var session: UUID?
     private(set) var segments: [Segment] = []
     private(set) var provisional: String = ""
+    private(set) var timing = CaptionTiming()
     private var provisionalSpan: AudioSpan?
     // Once an old row is evicted, reject results in its time range without retaining its text.
     private var retiredThrough: Int64 = 0
@@ -52,8 +80,21 @@ struct Transcript: Sendable {
     mutating func resumeTextWork() { if session == nil { session = UUID() } }
     mutating func clear() {
         stop(); segments.removeAll(); retiredThrough = 0
+        timing = CaptionTiming()
     }
-    mutating func accept(_ event: RecognitionEvent) -> WorkToken? {
+    mutating func accept(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> WorkToken? {
+        let oldPreview = provisional
+        let token = apply(event)
+        if let elapsed {
+            if let token, let row = row(for: token) {
+                timing.record(event, text: row.japanese, elapsed: elapsed)
+            } else if oldPreview != provisional {
+                timing.record(event, text: provisional, elapsed: elapsed)
+            }
+        }
+        return token
+    }
+    private mutating func apply(_ event: RecognitionEvent) -> WorkToken? {
         guard session == event.session, event.span.valid, event.span.start >= retiredThrough else { return nil }
         let text = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let overlapping = segments.indices.filter { segments[$0].span.overlaps(event.span) }
