@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
-version=26.6
+version="${XCODE_VERSION:-26.6}"
+case "$version" in
+  26.6|27.2) ;;
+  *) echo "Unsupported Xcode version: $version" >&2; exit 1 ;;
+esac
 path="/Applications/Xcode_${version}.app/Contents/Developer"
 if [[ ! -d "$path" ]]; then
   echo "Xcode ${version} is missing. Check runner-images before changing Scripts/select_xcode.sh." >&2

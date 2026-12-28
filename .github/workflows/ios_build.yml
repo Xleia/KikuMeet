@@ -8,6 +8,15 @@ on:
         required: true
         default: 'com.asakai.practice'
         type: string
+      runner:
+        description: '标准运行器（xcode-27 测 iOS 27，macos-26 系列测 iOS 26）'
+        required: true
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - macos-26-intel
+          - xcode-27
       build_mode:
         description: 'full: 完整测试及打包 / quick: 快速打包（跳过 Swift 和模拟器测试）'
         required: true
@@ -22,12 +31,13 @@ concurrency:
   group: asakai-${{ github.ref }}
   cancel-in-progress: false
 env:
+  XCODE_VERSION: ${{ inputs.runner == 'xcode-27' && '27.2' || '26.6' }}
   BUNDLE_ID: ${{ inputs.bundle_id || 'com.asakai.practice' }}
   BUILD_MODE: ${{ inputs.build_mode || 'full' }}
 jobs:
   ios-build:
     name: iOS tests and IPA build
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -39,6 +49,7 @@ jobs:
           set -euo pipefail
           mkdir -p out
           {
+            echo "Runner architecture: $RUNNER_ARCH, Xcode: $XCODE_VERSION"
             case "$BUILD_MODE" in
               full|quick) ;;
               *) echo 'Invalid build mode'; exit 1 ;;
@@ -94,6 +105,7 @@ jobs:
           bash Scripts/build_device.sh 2>&1 | tee out/package.log
           {
             printf '\nBuild mode: %s\nCommit: %s\n' "$BUILD_MODE" "$GITHUB_SHA"
+            echo "Runner architecture: $RUNNER_ARCH, Xcode: $XCODE_VERSION"
             if [[ "$BUILD_MODE" == full ]]; then
               echo 'Swift core tests and iOS simulator tests: passed'
             else
