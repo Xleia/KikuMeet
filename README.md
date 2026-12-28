@@ -1,6 +1,8 @@
-# Asakai 日语朝会助手 · v0.1.0
+# KikuMeet 日语朝会助手 · v0.2.0 开发版
 
-**iOS 26+ SwiftUI 工程。已通过 Xcode 模拟器测试和 iPhoneOS Release 打包，重签安装与真机功能待验收。**
+**develop 分支 v0.2.0 (4)：新增会议模式、回答锁定、术语提示和实验性临时中文。新版尚待 Xcode 构建及真机验收；下文的旧构建记录只适用于 v0.1.x。**
+
+开发版操作与验收见 [v0.2 开发记录](Docs/V02_DEVELOPMENT.md)。默认 Bundle ID 不变，内部工程及 IPA 文件名仍为 Asakai。
 
 **日语快速出字在 v0.1.0 (3) 中提供**，对应提交 `6690136`。[第 5 次构建](https://github.com/Xleia/Meet_Assistant/actions/runs/51749084752)已通过模拟器测试，首次真机打包未获分配运行器。现有构建号 2 不含快速出字功能。
 

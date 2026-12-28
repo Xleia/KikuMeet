@@ -17,10 +17,14 @@ struct MeetingView: View {
     @State private var diagnostics = false
     @State private var prepareSheet = false
     @State private var history = false
+    @AppStorage("meeting.compact") private var compactMeeting = true
+    @State private var glossary = false
     var body: some View {
         GeometryReader { geometry in
             // Keep STOP and the source visible while scrolling in normal font sizes.
-            if typeSize.isAccessibilitySize || geometry.size.height < 240 {
+            if compactMeeting && model.mode == .live && model.phase == .running {
+                compactLayout(wide: geometry.size.width >= 650 && !typeSize.isAccessibilitySize)
+            } else if typeSize.isAccessibilitySize || geometry.size.height < 240 {
                 ScrollView { VStack(alignment: .leading, spacing: 12) { header; mainContent }.padding(16) }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -38,6 +42,7 @@ struct MeetingView: View {
         }
         .sheet(isPresented: $diagnostics) { DiagnosticsView(model: model) }
         .sheet(isPresented: $history) { HistoryView(model: model) }
+        .sheet(isPresented: $glossary) { GlossaryView() }
         .sheet(isPresented: $prepareSheet, onDismiss: { model.cancelTranslationPreparation() }) {
             NavigationStack {
                 VStack(alignment: .leading, spacing: 14) {
@@ -87,7 +92,7 @@ struct MeetingView: View {
     }
     private var heading: some View {
         HStack(spacing: 10) {
-            Text("Asakai 朝会助手").font(.title2.bold())
+            Text("KikuMeet 朝会助手").font(.title2.bold())
             Text(model.mode == .demo ? "模拟 · 未采集" : model.phase.rawValue)
                 .font(.caption.bold()).padding(6).background(.thinMaterial, in: Capsule())
         }
@@ -95,6 +100,9 @@ struct MeetingView: View {
     private var toolbar: some View {
         HStack {
             Button("诊断") { diagnostics = true }.buttonStyle(.bordered)
+            if model.mode == .live && model.phase == .running {
+                Button("精简") { compactMeeting = true }.buttonStyle(.bordered)
+            }
             if model.mode != .demo {
                 Button("停止", role: .destructive) { model.stop() }
                     .buttonStyle(.borderedProminent).tint(.red).disabled(model.phase == .idle && !model.busy || model.phase == .stopping)
@@ -116,6 +124,11 @@ struct MeetingView: View {
             }.pickerStyle(.segmented).disabled(model.busy)
             Toggle("仅处理自己的练习或明确获准的音源", isOn: $model.authorized).disabled(model.busy)
             if model.mode == .live {
+                Toggle("会议精简模式", isOn: $compactMeeting).disabled(model.busy)
+                Toggle("中文预翻译（实验）", isOn: $model.quickChinese).disabled(model.busy)
+                Text("默认关闭。开启后仅对暂时稳定的日语进行预翻译，可能漏掉句尾否定；正式译文仍等定稿。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("IT 术语词库") { glossary = true }.buttonStyle(.bordered)
                 Toggle("日语快速出字", isOn: $model.fastCaptions).disabled(model.busy)
                 Text("开启后优先出字，准确率可能降低。中文在日语定稿后翻译。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -167,24 +180,99 @@ struct MeetingView: View {
             Text("音源测试仅测量电平，不启动识别、翻译或生成。不会保存音频。") .font(.caption).foregroundStyle(.secondary)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(.background, in: RoundedRectangle(cornerRadius: 14))
     }
+    private func compactLayout(wide: Bool) -> some View {
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack { compactStatus; Spacer(); compactButtons }
+                VStack(alignment: .leading, spacing: 4) { compactStatus; compactButtons }
+            }.padding(.horizontal, 12).padding(.vertical, 6)
+            Divider()
+            if wide {
+                HStack(alignment: .top, spacing: 10) {
+                    ScrollView { liveCaptionColumn.padding(10).frame(maxWidth: .infinity, alignment: .leading) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    ScrollView { liveAnswerColumn.padding(10).frame(maxWidth: .infinity, alignment: .leading) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                ScrollView { livePanel.padding(12) }
+            }
+        }
+    }
+    private var compactStatus: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("KikuMeet · 采集中").font(.headline)
+            Text(model.audio.input).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+    private var compactButtons: some View {
+        HStack(spacing: 8) {
+            Button("历史") { history = true }.buttonStyle(.bordered)
+            Button("展开") { compactMeeting = false }.buttonStyle(.bordered)
+            Button("停止", role: .destructive) { model.stop() }.buttonStyle(.borderedProminent).tint(.red)
+        }
+    }
     private var livePanel: some View {
+        VStack(alignment: .leading, spacing: 12) { liveCaptionColumn; liveAnswerColumn }
+    }
+    private var liveCaptionColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !model.transcript.provisional.isEmpty {
                 Text("日语听写中 · 可能修正").font(.caption.bold()).foregroundStyle(.secondary)
                 Text(model.transcript.provisional).font(.title2.bold()).textSelection(.enabled)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 3).truncationMode(.head)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if model.quickChinese {
+                    if let preview = model.previewTranslation.chinese {
+                        Text("临时中文 · 可能漏掉句尾否定，非最终译文").font(.caption.bold()).foregroundStyle(.orange)
+                        Text(preview).font(.title3).foregroundStyle(.orange).textSelection(.enabled)
+                    } else {
+                        Text("临时中文等待稳定…").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                termHints(model.transcript.provisional)
             }
             if let latest = model.transcript.segments.last {
                 caption(japanese: latest.japanese, chinese: chinese(latest), subtitle: "最新稳定字幕")
+                if model.transcript.provisional.isEmpty { termHints(latest.japanese) }
                 if case .failed = latest.translation { Button("重试翻译") { model.retry(latest) }.buttonStyle(.bordered) }
-                if model.transcript.provisional.isEmpty { candidates(model.replies, source: model.replySource) }
-                Button("历史字幕（\(model.transcript.segments.count)/12）") { history = true }.buttonStyle(.bordered)
+                if !compactMeeting || model.phase != .running {
+                    Button("历史字幕（\(model.transcript.segments.count)/12）") { history = true }.buttonStyle(.bordered)
+                }
             } else if model.transcript.provisional.isEmpty {
-                Text(model.phase == .running ? "等待日语语音…" : "准备资源后开始。") .font(.title3).foregroundStyle(.secondary)
+                Text(model.phase == .running ? "等待日语语音…" : "准备资源后开始。").font(.title3).foregroundStyle(.secondary)
             }
             if model.phase == .running {
                 Text("\(Int(model.audio.rate)) Hz · \(model.audio.channels) 声道 · \(model.audio.level, specifier: "%.0f") dBFS").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private var liveAnswerColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let reply = model.visibleReply {
+                HStack {
+                    Text(model.replyPin.snapshot == nil ? "回答对应的已定稿问题" : "已锁定回答").font(.caption.bold())
+                    Spacer()
+                    Button(model.replyPin.snapshot == nil ? "锁定" : "解除锁定") {
+                        model.toggleReplyPin()
+                    }.buttonStyle(.bordered)
+                }
+                Text(reply.question).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                candidates(reply.replies, source: reply.source)
+            } else {
+                Text("等待已定稿的提问／请求…").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+    @ViewBuilder private func termHints(_ japanese: String) -> some View {
+        let matches = ITGlossary.matches(in: japanese)
+        if !matches.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("IT 术语提示（不修改字幕）").font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(matches) { entry in
+                    Text("\(entry.term)（\(entry.reading)）：\(entry.meaning)").font(.caption)
+                }
             }
         }
     }
@@ -279,6 +367,28 @@ struct HistoryView: View {
                     }
                 }
             }.navigationTitle("最近 12 条").toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+        }
+    }
+}
+
+
+struct GlossaryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    var body: some View {
+        NavigationStack {
+            List(ITGlossary.entries.filter {
+                query.isEmpty || $0.term.contains(query) || $0.reading.contains(query) || $0.meaning.contains(query)
+            }) { entry in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.term).font(.headline)
+                    Text(entry.reading).font(.caption).foregroundStyle(.secondary)
+                    Text(entry.meaning)
+                }
+            }
+            .navigationTitle("IT 术语词库")
+            .searchable(text: $query, prompt: "日语／假名／中文")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
         }
     }
 }
