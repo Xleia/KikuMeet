@@ -79,7 +79,7 @@ struct ReplyPin: Sendable {
     private(set) var snapshot: ReplySnapshot?
     mutating func pin(_ value: ReplySnapshot) { snapshot = value }
     mutating func clear() { snapshot = nil }
-    // Do not keep a corrected/evicted question outside the bounded transcript.
+    // Keep the original question while it remains valid in this meeting; clear on correction or replacement.
     mutating func reconcile(_ rows: [Segment]) {
         if let snapshot, !rows.contains(where: { $0.id == snapshot.rowID && $0.japanese == snapshot.question }) { clear() }
     }

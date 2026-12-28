@@ -88,14 +88,31 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(t.accept(event(id, 0, 100, "古い")))
         XCTAssertTrue(t.segments.isEmpty)
     }
-    func testBoundAndEviction() throws {
+    func testWholeMeetingRetentionAndStop() throws {
         var t = Transcript(); let id = t.begin()
         let old = try XCTUnwrap(t.accept(event(id, 0, 10, "先")))
-        for i in 1...20 { _ = t.accept(event(id, Int64(i*10), Int64(i*10+10), "行")) }
-        XCTAssertEqual(t.segments.count, 12)
-        XCTAssertFalse(t.complete(old, .translated("旧")))
+        for i in 1...1000 { _ = t.accept(event(id, Int64(i*10), Int64(i*10+10), "行")) }
+        XCTAssertEqual(t.segments.count, 1001)
+        XCTAssertTrue(t.complete(old, .translated("最早一句")))
         XCTAssertNil(t.accept(event(id, 0, 10, "先")))
+        t.stop()
+        XCTAssertEqual(t.segments.count, 1001)
+        XCTAssertEqual(t.segments.first?.translation, .translated("最早一句"))
+        XCTAssertNil(t.accept(event(id, 10010, 10020, "旧回调")))
         t.clear(); XCTAssertTrue(t.segments.isEmpty); XCTAssertNil(t.session)
+    }
+    func testHistoryChronologicalInsertionAndOldRevision() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 200, 300, "三"))
+        let first = try XCTUnwrap(t.accept(event(id, 0, 100, "一")))
+        _ = t.accept(event(id, 100, 200, "二"))
+        XCTAssertEqual(t.segments.map(\.japanese), ["一", "二", "三"])
+        let revision = try XCTUnwrap(t.accept(event(id, 0, 100, "第一")))
+        XCTAssertFalse(t.complete(first, .translated("旧")))
+        XCTAssertTrue(t.complete(revision, .translated("第一")))
+        _ = t.accept(event(id, 0, 200, "第一、第二"))
+        XCTAssertEqual(t.segments.map(\.japanese), ["第一、第二", "三"])
+        XCTAssertNil(t.accept(event(id, 150, 250, "部分重叠")))
     }
     func testRetryInvalidatesOldToken() throws {
         var t = Transcript(); let id = t.begin()
@@ -187,15 +204,18 @@ final class CoreTests: XCTestCase {
         pin.reconcile(t.segments)
         XCTAssertNil(pin.snapshot)
     }
-    func testPinnedReplyClearsOnEvictionAndExplicitReset() throws {
+    func testPinnedReplySurvivesLongHistoryAndExplicitReset() throws {
         var t = Transcript(); let id = t.begin()
         _ = t.accept(event(id, 0, 100, "確認できますか。"))
         let row = try XCTUnwrap(t.segments.last)
         let snapshot = try XCTUnwrap(ReplySnapshot(row: row, replies: ReplyPolicy.fallback(for: row.japanese), source: "固定句库"))
         var pin = ReplyPin(); pin.pin(snapshot)
         pin.clear(); XCTAssertNil(pin.snapshot); pin.pin(snapshot)
-        for i in 1...12 { _ = t.accept(event(id, Int64(i*100), Int64((i+1)*100), "報告です。")) }
+        for i in 1...100 { _ = t.accept(event(id, Int64(i*100), Int64((i+1)*100), "報告です。")) }
         pin.reconcile(t.segments)
+        XCTAssertEqual(pin.snapshot, snapshot)
+        XCTAssertEqual(t.segments.count, 101)
+        t.clear(); pin.reconcile(t.segments)
         XCTAssertNil(pin.snapshot)
     }
     func testPreviewTranslationRevisionAndSessionIsolation() throws {
@@ -219,5 +239,25 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(ITGlossary.matches(in: text, limit: 1).first?.meaning, "影响范围调查")
         XCTAssertTrue(ITGlossary.matches(in: "おはようございます").isEmpty)
         XCTAssertTrue(ITGlossary.matches(in: text, limit: 0).isEmpty)
+    }
+
+    func testLandscapeLayoutPolicy() {
+        XCTAssertFalse(MeetingLayoutPolicy.usesLandscape(width: 430, height: 820))
+        XCTAssertTrue(MeetingLayoutPolicy.usesLandscape(width: 850, height: 390))
+        XCTAssertFalse(MeetingLayoutPolicy.usesLandscape(width: 430, height: 210))
+    }
+    func testHistoryFollowingDoesNotResumeWithoutExplicitAction() {
+        var state = HistoryFollowState()
+        XCTAssertTrue(state.following)
+        state.userScrolled()
+        XCTAssertFalse(state.following)
+        var transcript = Transcript(); let session = transcript.begin()
+        for index in 0..<25 {
+            _ = transcript.accept(event(session, Int64(index*10), Int64(index*10+10), "字幕"))
+        }
+        XCTAssertEqual(transcript.segments.count, 25)
+        XCTAssertFalse(state.following)
+        state.goToLatest(); XCTAssertTrue(state.following)
+        state.userScrolled(); state.reset(); XCTAssertTrue(state.following)
     }
 }

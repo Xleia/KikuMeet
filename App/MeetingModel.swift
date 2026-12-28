@@ -8,7 +8,7 @@ import CoreMedia
 @MainActor final class MeetingModel: ObservableObject {
     enum Mode: String, CaseIterable { case demo = "模拟", meter = "音源测试", live = "实时字幕" }
     enum Phase: String { case idle = "已停止", preparing = "准备中", running = "采集中", stopping = "释放中" }
-    @Published var mode: Mode = .demo
+    @Published var mode: Mode = .live
     @Published var kind: InputKind = .microphone
     @Published var authorized = false
     @Published var demoIndex = 1
@@ -16,6 +16,9 @@ import CoreMedia
     @Published var fastCaptions = true
     @Published var quickChinese = false
     @Published private(set) var phase: Phase = .idle
+    @Published private(set) var meetingStartedAt: Date?
+    @Published private(set) var meetingID = UUID()
+    @Published private(set) var stoppedDuration: TimeInterval = 0
     @Published private(set) var audio = AudioSnapshot()
     @Published private(set) var transcript = Transcript()
     @Published private(set) var replies: [Reply] = []
@@ -51,6 +54,15 @@ import CoreMedia
     private var translationPrepID: UUID?
 
     var busy: Bool { phase != .idle || checkingResources || preparingTranslation || !translations.isEmpty }
+    var languageReady: Bool { speechStatus == "已安装" && translationStatus == "已安装" }
+    var elapsed: TimeInterval {
+        if let captureStart { return max(0, ProcessInfo.processInfo.systemUptime - captureStart) }
+        return stoppedDuration
+    }
+    func selectInput(_ newKind: InputKind) {
+        guard !busy, kind != newKind else { return }
+        kind = newKind; authorized = false
+    }
     var version: String {
         let info = Bundle.main.infoDictionary ?? [:]
         return "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
@@ -176,6 +188,7 @@ import CoreMedia
     func start() {
         guard mode != .demo, authorized, !busy else { return }
         stopTextWork(); transcript.clear(); replyPin.clear(); replies = []; replySource = "固定句库"
+        meetingStartedAt = nil; stoppedDuration = 0; meetingID = UUID()
         translationMS = nil; generationMS = nil
         errorMessage = nil; translationError = nil; generationError = nil
         let id = UUID(); runID = id; phase = .preparing
@@ -205,7 +218,7 @@ import CoreMedia
                 let granted = await AVAudioApplication.requestRecordPermission()
                 guard self.runID == id else { return }
                 self.permissionStatus = Self.permissionDescription()
-                guard granted else { throw AppFailure("麦克风权限被拒绝。打开系统设置 → Asakai → 麦克风，授权后重试。") }
+                guard granted else { throw AppFailure("麦克风权限被拒绝。打开系统设置 → KikuMeet 会议助手 → 麦克风，授权后重试。") }
                 try Task.checkCancellation()
                 if let module, let format {
                     let localAnalyzer = SpeechAnalyzer(modules: [module]); self.analyzer = localAnalyzer
@@ -241,6 +254,7 @@ import CoreMedia
                     self.stop(reason: reason)
                 })
                 self.captureStart = ProcessInfo.processInfo.systemUptime
+                if chosenMode == .live { self.meetingStartedAt = Date() }
                 self.phase = .running
                 self.startTask = nil
             } catch {
@@ -255,8 +269,8 @@ import CoreMedia
         let elapsed = captureStart.map { ProcessInfo.processInfo.systemUptime - $0 }
         // Provisional translation has its own revision token and never writes a final row.
         let token = transcript.accept(event, elapsed: elapsed)
-        replyPin.reconcile(transcript.segments)
         if let token {
+            replyPin.reconcile(transcript.segments)
             cancelRetiredTranslations()
             translate(token)
             if let latest = transcript.segments.last, before?.0 != latest.id || before?.1 != latest.revision {
@@ -336,6 +350,8 @@ import CoreMedia
         generationTask?.cancel(); generationTask = nil; generationError = nil; generationMS = nil
         replies = ReplyPolicy.fallback(for: row.japanese); replySource = "固定句库"
         guard !replies.isEmpty, useModel, let token = transcript.token(for: row) else { return }
+        modelStatus = AppleReplies.status
+        guard modelStatus.hasPrefix("可用") else { return }
         let previous = transcript.segments.dropLast().suffix(3).map(\.japanese)
         let text = row.japanese
         generationTask = Task { [weak self] in
@@ -363,7 +379,8 @@ import CoreMedia
     }
     func stop(reason: String? = nil) {
         if let reason { errorMessage = reason }
-        runID = nil; captureStart = nil
+        stoppedDuration = elapsed
+        runID = nil; captureStart = nil; authorized = false
         if checkingResources { resourceID = nil; resourceTask?.cancel(); resourceTask = nil; checkingResources = false; speechStatus = "检查／准备已取消，请重新检查" }
         cancelTranslationPreparation()
         // Close the audio gate first and invalidate every recognition / translation token.
@@ -381,6 +398,7 @@ import CoreMedia
     }
     func clear() {
         stop(); transcript.clear(); replyPin.clear(); replies = []; replySource = "固定句库"
+        meetingStartedAt = nil; stoppedDuration = 0; meetingID = UUID()
         translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
     }
     func background() {
