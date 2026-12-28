@@ -63,9 +63,7 @@ struct Transcript: Sendable {
     private(set) var provisional: String = ""
     private(set) var timing = CaptionTiming()
     private var provisionalSpan: AudioSpan?
-    // Once an old row is evicted, reject results in its time range without retaining its text.
-    private var retiredThrough: Int64 = 0
-    static let limit = 12
+    // All finalized rows remain in memory for this meeting. No disk persistence.
 
     mutating func begin(_ id: UUID = UUID()) -> UUID {
         clear(); session = id; return id
@@ -79,7 +77,7 @@ struct Transcript: Sendable {
     /// Explicit text-only retry after a stop. Never enables audio capture.
     mutating func resumeTextWork() { if session == nil { session = UUID() } }
     mutating func clear() {
-        stop(); segments.removeAll(); retiredThrough = 0
+        stop(); segments.removeAll()
         timing = CaptionTiming()
     }
     mutating func accept(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> WorkToken? {
@@ -95,9 +93,14 @@ struct Transcript: Sendable {
         return token
     }
     private mutating func apply(_ event: RecognitionEvent) -> WorkToken? {
-        guard session == event.session, event.span.valid, event.span.start >= retiredThrough else { return nil }
+        guard session == event.session, event.span.valid else { return nil }
         let text = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let overlapping = segments.indices.filter { segments[$0].span.overlaps(event.span) }
+        // Rows stay sorted and non-overlapping. Find the first possible overlap
+        // without scanning the entire meeting on every volatile callback.
+        let first = firstEnding(after: event.span.start)
+        var upper = first
+        while upper < segments.count, segments[upper].span.start < event.span.end { upper += 1 }
+        let overlapping = first..<upper
         if !event.final {
             guard overlapping.isEmpty else { return nil }
             if let old = provisionalSpan, event.span.end < old.start { return nil }
@@ -132,11 +135,17 @@ struct Transcript: Sendable {
             for index in overlapping.reversed() { segments.remove(at: index) }
         }
         let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0)
-        segments.append(row); segments.sort { $0.span.start < $1.span.start }
-        while segments.count > Self.limit {
-            let old = segments.removeFirst(); retiredThrough = max(retiredThrough, old.span.end)
+        segments.insert(row, at: first)
+        return token(for: row)
+    }
+    private func firstEnding(after time: Int64) -> Int {
+        var low = 0, high = segments.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if segments[mid].span.end <= time { low = mid + 1 }
+            else { high = mid }
         }
-        return segments.contains(where: { $0.id == row.id }) ? token(for: row) : nil
+        return low
     }
     func token(for row: Segment) -> WorkToken? {
         session.map { WorkToken(session: $0, segment: row.id, revision: row.revision) }
@@ -168,4 +177,18 @@ struct InputIdentity: Equatable, Sendable {
 struct RouteGuard: Sendable {
     let expected: InputIdentity
     func permits(_ actual: [InputIdentity]) -> Bool { actual == [expected] }
+}
+
+
+/// Width guard avoids interpreting a portrait keyboard resize as rotation.
+enum MeetingLayoutPolicy {
+    static func usesLandscape(width: Double, height: Double) -> Bool {
+        width >= 500 && width > height
+    }
+}
+struct HistoryFollowState: Equatable, Sendable {
+    private(set) var following = true
+    mutating func userScrolled() { following = false }
+    mutating func goToLatest() { following = true }
+    mutating func reset() { following = true }
 }
