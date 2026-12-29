@@ -1,6 +1,6 @@
 # KikuMeet v0.3.3 · 中日双向 IT 术语库
 
-本地开发分支 `feature/v0.3.3-it-glossary` 基于 v0.3.2 的 `d19deba`。设置显示 v0.3.3，诊断显示 0.3.3 (12)。未生成本版安装包。
+本地开发分支 `feature/v0.3.3-it-glossary` 基于 v0.3.2 的 `d19deba`。设置显示 v0.3.3，诊断显示 0.3.3 (12)。整合后的安装包见[第 20 次构建记录](BUILD_RECORD.md)，待[真机验收](V033_DEVICE_CHECKLIST.md)。
 
 ## 会议中怎么用
 

@@ -1,5 +1,23 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-29 · v0.3.3 (12)
+
+[第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394/job/162514545334) 已通过。来源为 `develop` 的 [ae9549b](https://github.com/Xleia/KikuMeet/commit/ae9549bc99a08d5fbea765be4918fc01e7cbf1fb)，使用 macos-26-intel、Xcode 26.6 和 iOS 26.5 SDK。[第 19 次构建](https://github.com/Xleia/KikuMeet/actions/runs/52522764451) 因 SwiftUI 类型检查超时中止。修复将 MeetingView 拆为独立的视图属性，保留原布局和事件处理顺序。
+
+| 范围 | 结果 |
+|---|---|
+| 工程和脚本 | 本地与云端各通过 22 项 Python 测试，工程及 Scheme 检查通过 |
+| SwiftPM | 59 项通过，0 失败 |
+| iPhone 17 Pro Max 模拟器，iOS 26.5 | 97 项通过，0 失败。包含上述 59 项，以及设备管线 14 项、表达助手 5 项、会议助手 11 项和会议生命周期 8 项 iOS 专用测试 |
+| iPhoneOS Release | 已下载并复核版本、构建号、提交、摘要、归档结构和 CRC。arm64 真机未签名，最低 iOS 26.0，Bundle ID 为 `com.asakai.practice`，后台模式仅有音频 |
+
+[下载 Asakai-unsigned.zip](https://github.com/Xleia/KikuMeet/actions/runs/52528188394/artifacts/18147909561)，有效期至 2027-01-05 13:27 UTC。解压外层 ZIP，使用 SideStore 导入 `KikuMeet-v0.3.3.ipa`。
+
+- ZIP SHA-256 为 `748b956800994afc15f165e4ba130c74e24f08bc8772a39af76637dfd6b12583`
+- IPA SHA-256 为 `c4caeb384df8f9c173924f57ae7aeb752d73d391bb21606c14509b1d080806d0`
+
+测试文件 `DevicePipelineTests.swift:118` 仍有 Swift 6 并发警告。工程未引入 App Intents，Xcode 跳过相应元数据提取。真实中转、日语质量、USB 重连和锁屏采集等项目仍需[真机验收](V033_DEVICE_CHECKLIST.md)。未合并到 `main`。
+
 ## 2026-12-29 · v0.3.0 (9)
 
 [第 18 次完整构建](https://github.com/Xleia/KikuMeet/actions/runs/52471015099/job/162322441937) 已通过，来源为 `develop` 的 [086ae2c](https://github.com/Xleia/KikuMeet/commit/086ae2c68dffc3d41600bd110c9989e19c55469d)，运行器为 `macos-26-intel`，Xcode 26.6。此前[第 17 次构建](https://github.com/Xleia/KikuMeet/actions/runs/52470111681)在假名模块编译时失败，已修复地区标识类型和中译日资源准备的并发警告。

@@ -12,9 +12,9 @@
 
 ## 1. 当前版本
 
-`develop` 当前为 v0.3.3 (12)，已整合会前准备、暂停续会和中日双向 IT 词库。详见[跨版本审查与验收清单](Docs/V033_INTEGRATION_REVIEW.md)。本版尚未运行 iOS 构建。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
+`develop` 当前为 v0.3.3 (12)，已整合会前准备、暂停续会和中日双向 IT 词库。详见[跨版本审查与验收清单](Docs/V033_INTEGRATION_REVIEW.md)。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
 
-**以下链接仅对应已构建的 v0.3.0。** [第 18 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52471015099)通过，模拟器 58 项测试通过，真机验收待执行。[下载未签名 IPA 压缩包](https://github.com/Xleia/KikuMeet/actions/runs/52471015099/artifacts/18124022313)后按[构建记录](Docs/BUILD_RECORD.md)核对摘要，解压后用 SideStore 重签安装。
+[第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394)已通过，模拟器 97 项测试通过。可[下载 v0.3.3 未签名 IPA 压缩包](https://github.com/Xleia/KikuMeet/actions/runs/52528188394/artifacts/18147909561)，按[构建记录](Docs/BUILD_RECORD.md)核对摘要，解压后用 SideStore 重签安装。请使用[本版真机验收表](Docs/V033_DEVICE_CHECKLIST.md)记录结果。
 
 ## 2. Windows 第一次准备
 
