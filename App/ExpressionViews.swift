@@ -4,12 +4,19 @@ import UIKit
 private struct DraftEditor: UIViewRepresentable {
     @Binding var text: String
     let submitted: String?
+    @Binding var composing: Bool
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     final class Coordinator: NSObject, UITextViewDelegate {
         var owner: DraftEditor
         init(_ owner: DraftEditor) { self.owner = owner }
         func textViewDidChange(_ view: UITextView) {
+            owner.composing = view.markedTextRange != nil
             if view.markedTextRange == nil { owner.text = view.text }
+        }
+        func textViewDidEndEditing(_ view: UITextView) {
+            guard owner.composing else { return }
+            owner.composing = false
+            if view.markedTextRange == nil && owner.text != view.text { owner.text = view.text }
         }
         func textViewDidBeginEditing(_ view: UITextView) {
             if !view.text.isEmpty, view.text.trimmingCharacters(in: .whitespacesAndNewlines) == owner.submitted {
@@ -43,6 +50,7 @@ struct ExpressionPanel: View {
     let openSettings: () -> Void
     let openPhrases: () -> Void
     @State private var history = false
+    @State private var composing = false
     @State private var confirmFavorite: ExpressionRecord?
     @AppStorage("expression.back") private var autoTranslate = false
 
@@ -90,10 +98,10 @@ struct ExpressionPanel: View {
         HStack(spacing: 3) {
             ZStack(alignment: .leading) {
                 if writer.draft.isEmpty { Text("输入中文或关键词").font(.subheadline).padding(.leading,5).foregroundStyle(.secondary).allowsHitTesting(false) }
-                DraftEditor(text: $writer.draft, submitted: writer.current?.input)
+                DraftEditor(text: $writer.draft, submitted: writer.current?.input, composing: $composing)
             }.frame(height: typing ? 50 : 44)
             if typing { icon("keyboard.chevron.compact.down","收起键盘") { hideKeyboard() } }
-            if !writer.draft.isEmpty {
+            if !writer.draft.isEmpty && !composing {
                 icon("xmark.circle.fill","清空输入") { writer.draft = "" }.foregroundStyle(.secondary)
             }
             Button {
@@ -109,8 +117,8 @@ struct ExpressionPanel: View {
                     Text(writer.working ? "取消" : writer.input.count > 300 ? "超长" : "生成")
                 }.font(.subheadline.bold()).fixedSize().padding(.horizontal,10).frame(minHeight:44)
                     .foregroundStyle(.white).background(brand, in: RoundedRectangle(cornerRadius:12))
-            }.buttonStyle(.plain).disabled(!writer.working && !writer.canSubmit)
-                .opacity(writer.working || writer.canSubmit ? 1 : 0.5)
+            }.buttonStyle(.plain).disabled(!writer.working && (!writer.canSubmit || composing))
+                .opacity(writer.working || (writer.canSubmit && !composing) ? 1 : 0.5)
         }.padding(5).background(canvas,in: RoundedRectangle(cornerRadius:15))
             .overlay(RoundedRectangle(cornerRadius:15).stroke(typing ? accent : Color.secondary.opacity(0.6)))
     }
@@ -143,7 +151,7 @@ struct ExpressionPanel: View {
                         Button(action.rawValue) { writer.submit(action) }
                     }
                 } label: { Label("改写",systemImage:"arrow.triangle.2.circlepath").padding(.horizontal,8).frame(height:44) }
-                .disabled(writer.current == nil || writer.showOld || !writer.config.enabled)
+                .disabled(composing || writer.current == nil || writer.showOld || !writer.config.enabled)
                 Button(writer.translating ? "回译中" : "回译") { writer.backTranslate() }
                     .disabled(writer.current == nil || writer.translating || writer.current?.version.translation != nil)
                     .frame(minWidth:44,minHeight:44)
@@ -170,6 +178,7 @@ struct ExpressionPanel: View {
             else if writer.input.count > 300 { Text("请将输入分为每段 300 字以内").font(.caption) }
         }
         .padding(.horizontal,10).background(surface)
+        .onDisappear { composing = false }
         .sheet(isPresented:$history) { ExpressionHistory(writer:writer) }
         .alert(item:$confirmFavorite) { item in
             let saved = writer.isSaved(item)

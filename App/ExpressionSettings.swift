@@ -178,6 +178,17 @@ struct ExpressionSettings: View {
 struct ReversePreparation: View {
     @Environment(\.dismiss) private var dismiss
     @State private var status = "等待系统确认…"
+
+    nonisolated private func prepare(using session: TranslationSession) async {
+        let message: String
+        do {
+            try await session.prepareTranslation()
+            message = "资源准备完成，请返回检查。"
+        } catch { message = "未完成准备，请检查网络及语言支持。" }
+        guard !Task.isCancelled else { return }
+        await MainActor.run { status = message }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 24) {
@@ -185,12 +196,7 @@ struct ReversePreparation: View {
                 Button("关闭") { dismiss() }
             }
             .navigationTitle("中文 → 日语")
-            .translationTask(source: AppleTranslation.target, target: AppleTranslation.source) { session in
-                do {
-                    try await session.prepareTranslation()
-                    status = "资源准备完成，请返回检查。"
-                } catch { status = "未完成准备，请检查网络及语言支持。" }
-            }
+            .translationTask(source: AppleTranslation.target, target: AppleTranslation.source, action: prepare(using:))
         }.presentationDetents([.medium, .large])
     }
 }

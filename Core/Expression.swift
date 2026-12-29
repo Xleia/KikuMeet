@@ -148,6 +148,7 @@ struct ExpressionVersion: Equatable, Identifiable, Codable, Sendable {
     let local: Bool
     let seconds: Double
     var translation: String?
+    var previousIndex: Int?
 }
 
 struct ExpressionRecord: Identifiable, Codable, Sendable {
@@ -165,7 +166,9 @@ struct ExpressionLog {
 
     mutating func append(_ item: ExpressionVersion, input: String, rewriting: Bool) {
         if rewriting, var record = current, record.input == input {
-            record.versions.append(item)
+            var revision = item
+            revision.previousIndex = record.index
+            record.versions.append(revision)
             record.index = record.versions.count - 1
             record.date = Date()
             restore(record)
@@ -180,7 +183,9 @@ struct ExpressionLog {
     }
     mutating func undo() {
         guard var record = current, record.index > 0 else { return }
-        record.index -= 1
+        let parent = record.version.previousIndex ?? record.index - 1
+        guard parent >= 0, parent < record.index else { return }
+        record.index = parent
         restore(record)
     }
     mutating func translate(_ chinese: String, id: UUID) {

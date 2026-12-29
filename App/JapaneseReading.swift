@@ -19,7 +19,7 @@ struct ReadingUnit: Sendable {
     // Keep punctuation and whitespace skipped by the tokenizer in the original order.
     static func units(_ text: String) -> [ReadingUnit] {
         let source = text as NSString
-        let locale = CFLocaleCreate(nil, "ja_JP" as CFString)
+        let locale = CFLocaleCreate(nil, CFLocaleIdentifier("ja_JP" as CFString))
         let latin = kCFStringTokenizerAttributeLatinTranscription
         guard let tokenizer = CFStringTokenizerCreate(nil, text as CFString,
             CFRange(location: 0, length: source.length), kCFStringTokenizerUnitWord | latin, locale) else {
@@ -39,10 +39,10 @@ struct ReadingUnit: Sendable {
             var kana = verified[word]
             if kana == nil, ReadingUnit(word: word, kana: nil).kanji,
                let transcription = CFStringTokenizerCopyCurrentTokenAttribute(tokenizer, latin) as? String {
-                let tag = tagger.tag(at: String.Index(utf16Offset: range.location, in: text), unit: .word, scheme: .nameType).0
+                let tag: NLTag? = tagger.tag(at: String.Index(utf16Offset: range.location, in: text), unit: .word, scheme: .nameType).0
                 if tag != .personalName && tag != .organizationName && tag != .placeName,
                    let value = transcription.replacingOccurrences(of: " ", with: "")
-                    .applyingTransform(.latinToHiragana, reverse: false), !value.isEmpty,
+                    .applyingTransform(StringTransform.latinToHiragana, reverse: false), !value.isEmpty,
                    value.unicodeScalars.allSatisfy({ (0x3041...0x309f).contains($0.value) || $0.value == 0x30fc }) {
                     kana = value
                 }

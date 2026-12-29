@@ -46,6 +46,7 @@ struct ExpressionServices: Sendable {
     @Published var speed: ExpressionSpeed {
         didSet { cancel(); defaults.set(speed.rawValue, forKey: "expression.speed") }
     }
+    @Published private(set) var failed = false
     @Published private(set) var working = false
     @Published private(set) var translating = false
     @Published private(set) var note: String?
@@ -58,7 +59,7 @@ struct ExpressionServices: Sendable {
     var input: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     var canSubmit: Bool { !working && (1...300).contains(input.count) }
     var hasWork: Bool { !log.history.isEmpty || !input.isEmpty }
-    var showOld: Bool { current != nil && (working || current?.input != input) }
+    var showOld: Bool { current != nil && (working || failed || current?.input != input) }
 
     init(services: ExpressionServices = ExpressionServices(), defaults: UserDefaults = .standard) {
         self.services = services
@@ -79,6 +80,7 @@ struct ExpressionServices: Sendable {
     }
     func cancel() {
         token = nil
+        failed = false
         task?.cancel()
         task = nil
         working = false
@@ -102,6 +104,7 @@ struct ExpressionServices: Sendable {
                                         previous: edit == nil ? nil : current?.version.text, edit: edit)
         let id = UUID(), start = ProcessInfo.processInfo.systemUptime
         token = id
+        failed = false
         working = true
         note = nil
         let service = services, settings = config, tier = speed
@@ -136,6 +139,7 @@ struct ExpressionServices: Sendable {
             self.token = nil
             self.task = nil
             guard let output, !output.isEmpty else {
+                self.failed = true
                 self.note = reason ?? ExpressionFailure.invalid.localizedDescription
                 return
             }
@@ -189,7 +193,9 @@ struct ExpressionServices: Sendable {
             favorites.removeAll { $0.version.text == item.version.text && $0.input == item.input }
         } else {
             // A saved expression cannot retain the other drafts or a meeting identifier.
-            favorites.insert(ExpressionRecord(input: item.input, versions: [item.version], index: 0), at: 0)
+            var saved = item.version
+            saved.previousIndex = nil
+            favorites.insert(ExpressionRecord(input: item.input, versions: [saved], index: 0), at: 0)
         }
         defaults.set(try? JSONEncoder().encode(favorites), forKey: "expression.saved")
     }
