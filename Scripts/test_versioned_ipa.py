@@ -21,12 +21,14 @@ class VersionedIpaTests(unittest.TestCase):
         self.folder = Path(temp.name)
         self.source = self.folder / 'fixture.zip'
 
-    def fixture(self, version='0.3.1', build='10', platform=2):
+    def fixture(self, version='0.3.1', build='10', platform=2, modes=None):
         info = dict(CFBundleIdentifier=self.bundle, CFBundleExecutable='Asakai',
                     CFBundlePackageType='APPL', MinimumOSVersion='26.0',
                     DTPlatformName='iphoneos', CFBundleSupportedPlatforms=['iPhoneOS'],
                     NSMicrophoneUsageDescription='Fixture', CFBundleShortVersionString=version,
                     CFBundleVersion=build)
+        if modes is not None:
+            info['UIBackgroundModes'] = modes
         with zipfile.ZipFile(self.source, 'w') as archive:
             archive.writestr('Payload/Asakai.app/', b'')
             archive.writestr('Payload/Asakai.app/Info.plist', plistlib.dumps(info))
@@ -45,8 +47,24 @@ class VersionedIpaTests(unittest.TestCase):
         digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
         self.assertEqual((self.folder / (name + '.sha256')).read_text().split(), [digest, name])
 
+    def test_continuous_meeting_requires_audio_only(self):
+        self.fixture(version='0.3.2', build='11', modes=['audio'])
+        self.assertEqual(publish_ipa(self.source, self.bundle, self.folder), 'KikuMeet-v0.3.2.ipa')
+
+    def test_missing_or_extra_background_modes_rejected(self):
+        for modes in (None, [], 'audio', ['location'], ['audio', 'fetch'], ['audio', 'audio']):
+            with self.subTest(modes=modes):
+                self.fixture(version='0.3.2', build='11', modes=modes)
+                with self.assertRaisesRegex(ValueError, 'background modes'):
+                    publish_ipa(self.source, self.bundle, self.folder)
+
+    def test_legacy_release_rejects_background_audio(self):
+        self.fixture(modes=['audio'])
+        with self.assertRaisesRegex(ValueError, 'background modes'):
+            publish_ipa(self.source, self.bundle, self.folder)
+
     def test_next_version_uses_plist(self):
-        self.fixture(version='0.4.1', build='13')
+        self.fixture(version='0.4.1', build='13', modes=['audio'])
         self.assertEqual(publish_ipa(self.source, self.bundle, self.folder), 'KikuMeet-v0.4.1.ipa')
 
     def test_no_output_for_simulator_or_invalid_filename(self):

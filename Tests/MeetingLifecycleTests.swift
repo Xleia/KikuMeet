@@ -1,0 +1,296 @@
+import XCTest
+#if SWIFT_PACKAGE
+@testable import AsakaiCore
+#else
+@testable import Asakai
+#endif
+
+final class MeetingLifecycleTests: XCTestCase {
+    private func event(_ run: UUID, _ text: String = "確認します", final: Bool = true) -> RecognitionEvent {
+        .init(session: run, span: .init(start: 0, end: 1_000_000), text: text, final: final)
+    }
+
+    func testRestartAtZeroPreservesFinalsAndTranslationTokens() throws {
+        var rows = Transcript()
+        let first = rows.begin(), second = UUID()
+        let original = try XCTUnwrap(rows.accept(event(first), elapsed: 1.2))
+        rows.pauseRecognition()
+        XCTAssertNil(rows.accept(event(first, "遅延")))
+        rows.resumeRecognition(second, elapsed: 3)
+        XCTAssertNil(rows.accept(event(first, "遅延")))
+        let next = try XCTUnwrap(rows.accept(event(second), elapsed: 4.25))
+        XCTAssertEqual(next.session, original.session)
+        XCTAssertNotEqual(next.segment, original.segment)
+        XCTAssertTrue(rows.complete(original, .translated("我会确认")))
+        XCTAssertEqual(rows.segments.map(\.span.start), [0, 3_000_000])
+        XCTAssertEqual(rows.events.finalCallbacks, 2)
+        XCTAssertEqual(rows.timing.finalLagMS, 250)
+        XCTAssertEqual(rows.events.latestAudioEnd, 4)
+        rows.stop()
+        XCTAssertFalse(rows.complete(next, .translated("过期")))
+        rows.resumeRecognition(UUID(), elapsed: 5)
+        XCTAssertNil(rows.session)
+    }
+
+    func testOffsetCannotRevisePriorRowsOrOverflow() {
+        var rows = Transcript()
+        let first = rows.begin(), second = UUID()
+        _ = rows.accept(event(first))
+        rows.pauseRecognition()
+        rows.resumeRecognition(second, elapsed: 0.1)
+        _ = rows.accept(event(second, "別の話題"))
+        XCTAssertEqual(rows.segments.map(\.span.start), [0, 1_000_000])
+        XCTAssertNil(rows.accept(.init(session: second, span: .init(start: 0, end: .max), text: "無効", final: true)))
+        XCTAssertEqual(rows.events.finalCallbacks, 2)
+    }
+
+    func testInterruptedPreviewStaysOutOfFinalsAndLatency() throws {
+        var rows = Transcript(), timeline = MeetingTimeline()
+        let first = rows.begin(), second = UUID()
+        timeline.start(at: 12)
+        _ = rows.accept(event(first, "まだ", final: false), elapsed: 1)
+        var preview = PreviewTranslation()
+        preview.revise(session: first, japanese: rows.provisional)
+        let key = try XCTUnwrap(preview.token)
+        XCTAssertTrue(preview.begin(key))
+        XCTAssertTrue(preview.complete(key, chinese: "还没"))
+        timeline.pause(at: 14, reason: "中断", transcript: rows, preview: preview)
+        preview.clear()
+        XCTAssertEqual(timeline.markers(after: nil).first?.previewChinese, "还没")
+        rows.pauseRecognition()
+        timeline.pause(at: 15, reason: nil, transcript: rows)
+        XCTAssertEqual(timeline.pauseCount, 1)
+        XCTAssertEqual(timeline.markers(after: nil).first?.unfinished, "まだ")
+        XCTAssertEqual(timeline.markers(after: nil).first?.elapsed, 2)
+        XCTAssertTrue(rows.provisional.isEmpty)
+        XCTAssertTrue(rows.segments.isEmpty)
+        XCTAssertEqual(timeline.elapsed(at: 200), 2)
+        timeline.start(at: 200)
+        rows.resumeRecognition(second, elapsed: 2)
+        _ = rows.accept(event(second, "次", final: false), elapsed: 2.5)
+        XCTAssertEqual(rows.timing.previewIntervals.totalCount, 0)
+        XCTAssertEqual(timeline.elapsed(at: 201), 3)
+    }
+
+    func testRepeatedBreaksAndLongSilencesKeepHistoryInOrder() throws {
+        var rows = Transcript(), timeline = MeetingTimeline()
+        var run = rows.begin()
+        for i in 0..<120 {
+            let time = Double(i * 100)
+            timeline.start(at: time)
+            let token = try XCTUnwrap(rows.accept(event(run)))
+            timeline.pause(at: time + 30, reason: nil, transcript: rows)
+            rows.pauseRecognition()
+            XCTAssertTrue(rows.complete(token, .translated("确认")))
+            XCTAssertEqual(timeline.markers(after: token.segment).count, 1)
+            run = UUID()
+            rows.resumeRecognition(run, elapsed: timeline.elapsed(at: time + 100))
+        }
+        XCTAssertEqual(rows.segments.count, 120)
+        XCTAssertEqual(rows.segments.last?.span.start, 3_570_000_000)
+        XCTAssertEqual(timeline.pauseCount, 120)
+        XCTAssertEqual(timeline.elapsed(at: 12_000), 3600)
+    }
+
+    func testMetricsAccumulateWithoutCarryingInstantaneousSilence() {
+        var prior = AudioMetrics(), current = AudioMetrics()
+        prior.recordInput(frames: 100, rate: 100)
+        prior.recordSubmitted(frames: 50, rate: 100)
+        prior.sample(rms: -65, peak: 0, uptime: 10)
+        prior.sample(rms: -65, peak: -45, uptime: 20)
+        current.recordInput(frames: 200, rate: 100)
+        let total = current.addingTotals(from: prior)
+        XCTAssertEqual(total.inputSeconds, 3)
+        XCTAssertEqual(total.submittedSeconds, 0.5)
+        XCTAssertEqual(total.buffers, 2)
+        XCTAssertEqual(total.nearClipSamples, 1)
+        XCTAssertEqual(total.quietSeconds, 0)
+    }
+
+    #if !SWIFT_PACKAGE
+    @MainActor func testPausedMeetingKeepsIdentityClockDraftAndPermissions() async {
+        var now = 7.0
+        let model = MeetingModel(uptime: { now })
+        let draft = MeetingPreparation(today: "自拟练习")
+        model.assistant.save(draft, useBackground: true)
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        let original = model.meetingID, date = model.meetingStartedAt
+        model.assistant.supplement = "补充练习"
+        model.assistant.setCaptions(true)
+        now = 20
+        model.pause()
+        model.pause()
+        now = 70
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertTrue(model.busy)
+        XCTAssertEqual(model.elapsed, 13)
+        model.selectInput(.external)
+        XCTAssertEqual(model.kind, .microphone)
+        model.authorized = true
+        XCTAssertNil(model.start(using: { _ in AudioSnapshot() }))
+        let task = model.resume { id in
+            XCTAssertNotEqual(id, original)
+            return AudioSnapshot()
+        }
+        XCTAssertEqual(model.phase, .resuming)
+        XCTAssertNil(model.resume(using: { _ in AudioSnapshot() }))
+        await task?.value
+        now = 72
+        XCTAssertEqual(model.elapsed, 15)
+        XCTAssertEqual(model.phase, .running)
+        XCTAssertEqual(model.meetingID, original)
+        XCTAssertEqual(model.meetingStartedAt, date)
+        XCTAssertEqual(model.transcript.session, original)
+        XCTAssertEqual(model.timeline.pauseCount, 1)
+        XCTAssertEqual(model.timeline.resumeCount, 1)
+        XCTAssertEqual(model.assistant.preparation, draft)
+        XCTAssertEqual(model.assistant.supplement, "补充练习")
+        XCTAssertTrue(model.assistant.permission.captions)
+        XCTAssertTrue(model.assistant.permission.background)
+        model.stop()
+        now = 100
+        XCTAssertEqual(model.elapsed, 15)
+        XCTAssertFalse(model.assistant.live)
+        XCTAssertNil(model.resume(using: { _ in AudioSnapshot() }))
+    }
+
+    @MainActor func testFailedAndCancelledResumeRemainPausedUntilSameDeviceOpens() async {
+        let model = MeetingModel()
+        model.selectInput(.external)
+        let usb = InputIdentity(uid: "fixture-usb", kind: .external)
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot(identity: usb) })?.value
+        let original = model.meetingID
+        model.interrupt(reason: "断开")
+        await model.resume(using: { _ in throw AppFailure("未连接") })?.value
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertEqual(model.errorMessage, "未连接")
+        for device in [InputIdentity(uid: "other", kind: .external), InputIdentity(uid: "mic", kind: .microphone)] {
+            await model.resume(using: { _ in AudioSnapshot(identity: device) })?.value
+            XCTAssertEqual(model.phase, .paused)
+            XCTAssertEqual(model.audio.identity, usb)
+        }
+        await model.resume(using: { _ in
+            model.cancelOpening()
+            return AudioSnapshot(identity: usb)
+        })?.value
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertEqual(model.timeline.pauseCount, 1)
+        XCTAssertEqual(model.timeline.markers(after: nil).first?.reason, "断开")
+        await model.resume(using: { _ in AudioSnapshot(identity: usb) })?.value
+        XCTAssertEqual(model.meetingID, original)
+        XCTAssertEqual(model.phase, .running)
+        XCTAssertNil(model.errorMessage)
+        model.stop()
+    }
+
+    @MainActor func testEndingDuringResumeIgnoresLateOpenAndMeterCannotResume() async {
+        let model = MeetingModel()
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        model.pause()
+        await model.resume(using: { _ in
+            model.stop()
+            return AudioSnapshot()
+        })?.value
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertFalse(model.authorized)
+        XCTAssertEqual(model.timeline.resumeCount, 0)
+        XCTAssertNil(model.transcript.session)
+        model.switchMode(.meter)
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        model.setBackgroundCapture(true)
+        XCTAssertFalse(model.backgroundCapture)
+        model.background()
+        model.foreground()
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertNil(model.resume(using: { _ in AudioSnapshot() }))
+    }
+
+    @MainActor func testBackgroundQuestionDoesNotGenerateAndCompletedAnswerCanBeRetained() async {
+        let suite = "LifecycleTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let services = ExpressionServices(generate: { _, _, _ in "確認します。" })
+        let assistant = MeetingAssistant(services: services, defaults: defaults)
+        let writer = ExpressionModel(services: services, defaults: defaults)
+        writer.apply(ExpressionConfig(enabled: true))
+        assistant.began()
+        assistant.setAutomatic(true, writer: writer)
+        var rows = Transcript()
+        let run = rows.begin()
+        _ = rows.accept(event(run, "可能ですか。"))
+        assistant.received(rows, allowAutomatic: false)
+        XCTAssertNotNil(assistant.question)
+        XCTAssertFalse(assistant.answering)
+        XCTAssertNil(assistant.answer)
+        assistant.revoke(keepingAnswer: true)
+        await assistant.generateAnswer(writer: writer, transcript: rows)?.value
+        assistant.revoke(keepingAnswer: true)
+        XCTAssertEqual(assistant.answer, "確認します。")
+        XCTAssertEqual(assistant.permission, MeetingPermission())
+    }
+
+    @MainActor func testDefaultBackgroundPausesAndForegroundNeverStarts() async {
+        let model = MeetingModel()
+        model.setBackgroundCapture(true)
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        XCTAssertFalse(model.backgroundCapture)
+        model.background()
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertNil(model.resume(using: { _ in AudioSnapshot() }))
+        model.foreground()
+        XCTAssertEqual(model.phase, .paused)
+        await model.resume(using: { _ in
+            model.background()
+            return AudioSnapshot()
+        })?.value
+        model.foreground()
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertEqual(model.timeline.pauseCount, 1)
+        model.stop()
+    }
+
+    @MainActor func testOptionalBackgroundRevokesAIAndExpiresAtEnd() async {
+        let suite = "LifecycleTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = ExpressionModel(defaults: defaults)
+        let model = MeetingModel()
+        model.assistant.save(.init(today: "准备"), useBackground: true)
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        writer.apply(ExpressionConfig(enabled: true))
+        model.assistant.setCaptions(true)
+        model.assistant.setAutomatic(true, writer: writer)
+        XCTAssertTrue(model.assistant.permission.automatic)
+        model.setBackgroundCapture(true)
+        model.background()
+        XCTAssertEqual(model.phase, .running)
+        XCTAssertEqual(model.assistant.permission, MeetingPermission())
+        model.interrupt(reason: "测试中断")
+        model.foreground()
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertEqual(model.assistant.preparation.today, "准备")
+        model.stop()
+        XCTAssertFalse(model.backgroundCapture)
+        XCTAssertEqual(model.timeline.pauseCount, 1)
+        let old = model.meetingID
+        model.authorized = true
+        await model.start(using: { _ in throw AppFailure("失败") })?.value
+        XCTAssertEqual(model.meetingID, old)
+        XCTAssertEqual(model.timeline.pauseCount, 1)
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        XCTAssertNotEqual(model.meetingID, old)
+        XCTAssertEqual(model.timeline.pauseCount, 0)
+        XCTAssertFalse(model.backgroundCapture)
+        model.clear()
+        XCTAssertNil(model.meetingStartedAt)
+        XCTAssertNil(model.transcript.session)
+    }
+    #endif
+}

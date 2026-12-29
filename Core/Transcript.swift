@@ -1,6 +1,6 @@
 import Foundation
 
-/// Analyzer time in microseconds, relative to the current capture session.
+/// Microseconds relative to one analyzer for input, or the whole meeting for stored rows.
 struct AudioSpan: Equatable, Sendable {
     let start: Int64
     let end: Int64
@@ -58,6 +58,8 @@ struct CaptionTiming: Sendable {
     private(set) var finalLatency = LatencyWindow()
     private(set) var previewIntervals = LatencyWindow()
 
+    fileprivate mutating func endPreview() { lastPreviewAt = nil }
+
     fileprivate mutating func record(_ event: RecognitionEvent, text: String, elapsed: TimeInterval) {
         guard !text.isEmpty else { lastPreviewAt = nil; return }
         if firstTextMS == nil {
@@ -83,6 +85,9 @@ struct CaptionTiming: Sendable {
 /// Value type; all mutations are serialized by the caller (MainActor in the app).
 struct Transcript: Sendable {
     private(set) var session: UUID?
+    // Recognition restarts at zero. Final translation work belongs to the longer-lived meeting.
+    private var recognitionID: UUID?
+    private var offsetUS: Int64 = 0
     private(set) var segments: [Segment] = []
     private(set) var provisional: String = ""
     private(set) var timing = CaptionTiming()
@@ -92,10 +97,22 @@ struct Transcript: Sendable {
     // All finalized rows remain in memory for this meeting. No disk persistence.
 
     mutating func begin(_ id: UUID = UUID()) -> UUID {
-        clear(); session = id; return id
+        clear(); session = id; recognitionID = id; return id
+    }
+    mutating func pauseRecognition() {
+        recognitionID = nil
+        provisional = ""; provisionalSpan = nil
+        timing.endPreview()
+    }
+    mutating func resumeRecognition(_ id: UUID, elapsed: TimeInterval) {
+        guard session != nil, recognitionID == nil else { return }
+        let elapsedUS = Int64(exactly: (elapsed * 1_000_000).rounded()) ?? 0
+        offsetUS = max(segments.last?.span.end ?? 0, elapsedUS)
+        recognitionID = id
     }
     mutating func stop() {
-        session = nil; provisional = ""; provisionalSpan = nil
+        pauseRecognition()
+        session = nil
         for index in segments.indices where segments[index].translation == .pending {
             segments[index].translation = .failed("已停止；可手动重试")
         }
@@ -108,8 +125,11 @@ struct Transcript: Sendable {
     mutating func accept(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> WorkToken? {
         ingest(event, elapsed: elapsed).translation
     }
-    mutating func ingest(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> TranscriptChange {
-        guard session == event.session, event.span.valid else { return .unchanged }
+    mutating func ingest(_ input: RecognitionEvent, elapsed: TimeInterval? = nil) -> TranscriptChange {
+        guard recognitionID == input.session, input.span.valid,
+              input.span.end <= Int64.max - offsetUS else { return .unchanged }
+        let span = AudioSpan(start: offsetUS + input.span.start, end: offsetUS + input.span.end)
+        let event = RecognitionEvent(session: input.session, span: span, text: input.text, final: input.final)
         let oldPreview = provisional
         let (decision, token) = apply(event)
         events.record(event, decision: decision, elapsed: elapsed)
@@ -334,6 +354,15 @@ struct AudioMetrics: Sendable {
     private(set) var quietSeconds: Double = 0
     private(set) var sampledAt: TimeInterval?
     private var quietSince: TimeInterval?
+    // Counts accumulate across runs. Instantaneous levels and quiet time restart.
+    func addingTotals(from prior: AudioMetrics) -> AudioMetrics {
+        var result = self
+        result.inputSeconds += prior.inputSeconds
+        result.submittedSeconds += prior.submittedSeconds
+        result.buffers += prior.buffers
+        result.nearClipSamples += prior.nearClipSamples
+        return result
+    }
     mutating func recordInput(frames: Int, rate: Double) {
         guard frames > 0, rate.isFinite, rate > 0 else { return }
         buffers += 1; inputSeconds += Double(frames) / rate

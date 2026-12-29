@@ -7,10 +7,13 @@ import CoreMedia
 
 @MainActor final class MeetingModel: ObservableObject {
     enum Mode: String, CaseIterable { case demo = "模拟", meter = "音源测试", live = "实时字幕" }
-    enum Phase: String { case idle = "已停止", preparing = "准备中", running = "采集中", stopping = "释放中" }
+    enum Phase: String {
+        case idle = "未开始", preparing = "准备中", running = "采集中"
+        case pausing = "暂停中", paused = "已暂停", resuming = "恢复中", stopping = "释放中"
+    }
     let assistant = MeetingAssistant()
-    @Published var mode: Mode = .live
-    @Published var kind: InputKind = .microphone
+    @Published private(set) var mode: Mode = .live
+    @Published private(set) var kind: InputKind = .microphone
     @Published var authorized = false
     @Published var demoIndex = 1
     @Published var useModel = true
@@ -19,7 +22,9 @@ import CoreMedia
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var meetingStartedAt: Date?
     @Published private(set) var meetingID = UUID()
-    @Published private(set) var stoppedDuration: TimeInterval = 0
+    @Published private(set) var timeline = MeetingTimeline()
+    @Published private(set) var backgroundCapture = false
+    private var inBackground = false
     @Published private(set) var audio = AudioSnapshot()
     // Notify before in-place mutations without publishing a second copy of
     // the entire transcript and its ID index on every recognition event.
@@ -56,7 +61,8 @@ import CoreMedia
     private let capture = AudioCapture()
     private let translator: any TextTranslationService = AppleTranslation()
     private var runID: UUID?
-    private var captureStart: TimeInterval?
+    private let uptime: () -> TimeInterval
+    private var previousMetrics = AudioMetrics()
     private var analyzer: SpeechAnalyzer?
     private var inputs: AsyncStream<AnalyzerInput>.Continuation?
     private var startTask: Task<Void, Never>?
@@ -69,16 +75,22 @@ import CoreMedia
     private var resourceID: UUID?
     private var translationPrepID: UUID?
 
-    init(transcript: Transcript = Transcript()) {
+    init(transcript: Transcript = Transcript(), uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.uptime = uptime
         self.transcript = transcript
     }
 
     var canStart: Bool { !busy && speechStatus.isReady }
     var busy: Bool { phase != .idle || checkingResources || preparingTranslation || !translationWork.isEmpty }
     var languageReady: Bool { speechStatus.isReady && translationStatus.isReady }
-    var elapsed: TimeInterval {
-        if let captureStart { return max(0, ProcessInfo.processInfo.systemUptime - captureStart) }
-        return stoppedDuration
+    var elapsed: TimeInterval { timeline.elapsed(at: uptime()) }
+    var status: String {
+        if phase == .idle && meetingStartedAt != nil { return "已结束" }
+        return phase.rawValue
+    }
+    func setBackgroundCapture(_ enabled: Bool) {
+        guard !inBackground, mode == .live, phase == .running || phase == .paused else { return }
+        backgroundCapture = enabled
     }
     func selectInput(_ newKind: InputKind) {
         guard !busy, kind != newKind else { return }
@@ -232,47 +244,78 @@ import CoreMedia
         preparingTranslation = false
         translationStatus = .unavailable("准备已取消，请重新检查")
     }
-    func start() {
+    func start() { openDevice(resuming: false) }
+    func resume() { openDevice(resuming: true) }
+
+    private func openDevice(resuming: Bool) {
         let chosenMode = mode, chosenKind = kind, fast = fastCaptions
-        start { [weak self] id in
+        let required = resuming ? audio.identity : nil
+        launch(resuming: resuming) { [weak self] id in
             guard let self else { throw CancellationError() }
-            let snapshot = try await self.openCapture(id, chosenMode, chosenKind, fast)
+            guard !resuming || required != nil else { throw AppFailure("无法核验原音源，请结束后另开会议。") }
+            let snapshot = try await self.openCapture(id, chosenMode, chosenKind, fast, required)
             guard self.capture.isAccepting else { throw AppFailure("启动时音源已停止。") }
             return snapshot
         }
     }
 
-    // Keep the last stopped meeting intact until the new input has actually opened.
+    typealias OpenInput = @MainActor (UUID) async throws -> AudioSnapshot
     @discardableResult
-    func start(using open: @escaping @MainActor (UUID) async throws -> AudioSnapshot) -> Task<Void, Never>? {
-        guard mode != .demo, authorized, !busy else { return nil }
+    func start(using open: @escaping OpenInput) -> Task<Void, Never>? {
+        launch(resuming: false, using: open)
+    }
+    @discardableResult
+    func resume(using open: @escaping OpenInput) -> Task<Void, Never>? {
+        launch(resuming: true, using: open)
+    }
+
+    // Commit a new meeting or a resumed audio run only after the input opens.
+    @discardableResult
+    private func launch(resuming: Bool, using open: @escaping OpenInput) -> Task<Void, Never>? {
+        guard !inBackground else { return nil }
+        if resuming {
+            guard phase == .paused, mode == .live else { return nil }
+        } else {
+            guard mode != .demo, authorized, !busy else { return nil }
+        }
         let id = UUID(), live = mode == .live
         errorMessage = nil
         runID = id
-        phase = .preparing
+        phase = resuming ? .resuming : .preparing
         let task = Task { [weak self] in
             guard let self, self.runID == id else { return }
             do {
                 try Task.checkCancellation()
-                let snapshot = try await open(id)
+                var snapshot = try await open(id)
                 guard self.runID == id else { return }
                 try Task.checkCancellation()
-                self.resetMeeting(liveID: live ? id : nil)
-                if live { self.assistant.began() }
+                if resuming {
+                    guard snapshot.identity == self.audio.identity else {
+                        throw AppFailure("音源与本场不一致。请接回原设备再继续。")
+                    }
+                    self.previousMetrics = self.audio.metrics
+                    snapshot.metrics = snapshot.metrics.addingTotals(from: self.previousMetrics)
+                    let offset = self.elapsed
+                    self.transcript.resumeRecognition(id, elapsed: offset)
+                } else {
+                    self.resetMeeting(liveID: live ? id : nil)
+                    if live { self.assistant.began() }
+                }
+                self.authorized = true
                 self.audio = snapshot
-                self.captureStart = ProcessInfo.processInfo.systemUptime
+                self.timeline.start(at: self.uptime())
                 self.phase = .running
                 self.startTask = nil
             } catch {
                 guard self.runID == id else { return }
-                self.stop(reason: error.localizedDescription)
+                self.interrupt(reason: error.localizedDescription)
             }
         }
         startTask = task
         return task
     }
 
-    private func openCapture(_ id: UUID, _ chosenMode: Mode, _ chosenKind: InputKind, _ fast: Bool) async throws -> AudioSnapshot {
+    private func openCapture(_ id: UUID, _ chosenMode: Mode, _ chosenKind: InputKind, _ fast: Bool, _ required: InputIdentity?) async throws -> AudioSnapshot {
         var format: AVAudioFormat?
         var module: SpeechTranscriber?
         // Do not download implicitly while capturing. Resource preparation is explicit.
@@ -282,7 +325,7 @@ import CoreMedia
             let status = await AssetInventory.status(forModules: [speech])
             guard self.runID == id else { throw CancellationError() }
             self.speechStatus = Self.speechResource(status)
-            guard status == .installed else { throw AppFailure("日语识别资源未就绪。停止后点「准备日语资源」，联网下载再重试。") }
+            guard status == .installed else { throw AppFailure("日语识别资源未就绪。请在会议结束后点「准备日语资源」，联网下载再重试。") }
             guard let compatible = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [speech]) else { throw AppFailure("没有兼容的识别音频格式。") }
             guard self.runID == id else { throw CancellationError() }
             module = speech; format = compatible
@@ -314,35 +357,35 @@ import CoreMedia
                         let event = RecognitionEvent(session: id, span: .init(start: Int64((start*1_000_000).rounded()), end: Int64((end*1_000_000).rounded())), text: String(result.text.characters), final: result.isFinal)
                         self.receive(event)
                     }
-                    if let self, self.runID == id, !Task.isCancelled { self.stop(reason: "识别结果流提前结束。请重新开始。") }
+                    if let self, self.runID == id, !Task.isCancelled { self.interrupt(reason: "识别结果流提前结束。") }
                 } catch {
-                    if let self, self.runID == id, !Task.isCancelled { self.stop(reason: "识别失败：\(error.localizedDescription)") }
+                    if let self, self.runID == id, !Task.isCancelled { self.interrupt(reason: "识别失败：\(error.localizedDescription)") }
                 }
             }
             try await localAnalyzer.start(inputSequence: stream)
             guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
         }
         guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
-        return try self.capture.start(kind: chosenKind, target: format, input: self.inputs, onMetrics: { [weak self] metrics in
+        return try self.capture.start(kind: chosenKind, required: required, target: format, input: self.inputs, onMetrics: { [weak self] metrics in
             guard let self, self.runID == id, self.capture.isAccepting else { return }
-            self.audio.metrics = metrics
+            self.audio.metrics = metrics.addingTotals(from: self.previousMetrics)
         }, onFailure: { [weak self] reason in
             guard let self, self.runID == id else { return }
-            self.stop(reason: reason)
+            self.interrupt(reason: reason)
         })
     }
     private func receive(_ event: RecognitionEvent) {
         guard runID == event.session, phase == .running, capture.isAccepting else { return }
-        let elapsed = captureStart.map { ProcessInfo.processInfo.systemUptime - $0 }
+        let callbackTime = elapsed
         // Provisional translation has its own revision token and never writes a final row.
         objectWillChange.send()
-        let change = transcript.ingest(event, elapsed: elapsed)
+        let change = transcript.ingest(event, elapsed: callbackTime)
         if let token = change.translation {
             if change.invalidatesWork {
                 replyPin.reconcile(transcript)
                 cancelRetiredTranslations()
             }
-            assistant.received(transcript)
+            assistant.received(transcript, allowAutomatic: !inBackground)
             translate(token)
             if change.latestChanged, let latest = transcript.segments.last {
                 updateReplies(latest)
@@ -406,8 +449,7 @@ import CoreMedia
     }
     private func drainFinalTranslations() {
         defer { publishQueueCounts() }
-        guard phase != .preparing, phase != .stopping,
-              phase != .running || capture.isAccepting else { return }
+        guard phase != .preparing, phase != .stopping else { return }
         while let token = translationWork.next() {
             guard let row = transcript.row(for: token) else {
                 translationWork.finish(token); enqueuedAt.removeValue(forKey: token); continue
@@ -422,20 +464,19 @@ import CoreMedia
                     self.drainFinalTranslations()
                     self.syncPreview()
                 }
-                guard !Task.isCancelled, self.transcript.matches(token),
-                      self.phase != .running || self.capture.isAccepting else { return }
+                guard !Task.isCancelled, self.transcript.matches(token) else { return }
                 let started = ProcessInfo.processInfo.systemUptime
                 self.translationWait.add(max(0, started - queuedAt) * 1000)
                 do {
                     let translated = try await self.translator.translate(text)
-                    guard !Task.isCancelled, (self.phase != .running || self.capture.isAccepting),
+                    guard !Task.isCancelled,
                           self.completeTranslation(token, .translated(translated)) else { return }
                     let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000
                     self.translationMS = ms
                     self.translationLatency.add(ms)
                     self.updateTranslationResource(.installed); self.translationError = nil
                 } catch {
-                    guard !Task.isCancelled, (self.phase != .running || self.capture.isAccepting),
+                    guard !Task.isCancelled,
                           self.completeTranslation(token, .failed(error.localizedDescription)) else { return }
                     self.translationMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
                     self.translationError = error.localizedDescription
@@ -486,25 +527,64 @@ import CoreMedia
         for task in translations.values { task.cancel() }
         generationTask?.cancel(); generationTask = nil
     }
+    func pause(reason: String? = nil) {
+        guard phase == .running, mode == .live else { return }
+        timeline.pause(at: uptime(), reason: reason, transcript: transcript, preview: previewTranslation)
+        errorMessage = reason
+        transcript.pauseRecognition()
+        cancelPreview()
+        generationTask?.cancel(); generationTask = nil
+        // Final local translations may finish. Their tokens remain tied to this meeting.
+        releaseInput(keepingMeeting: true)
+    }
+
+    func cancelOpening() {
+        if phase == .resuming { releaseInput(keepingMeeting: true) }
+        else if phase == .preparing { stop() }
+    }
+
+    func interrupt(reason: String) {
+        switch phase {
+        case .running where mode == .live: pause(reason: reason)
+        case .resuming:
+            errorMessage = reason
+            releaseInput(keepingMeeting: true)
+        case .running, .preparing: stop(reason: reason)
+        default: break
+        }
+    }
+
     func stop(reason: String? = nil) {
-        if let reason { errorMessage = reason }
-        stoppedDuration = elapsed
-        runID = nil; captureStart = nil; authorized = false
+        errorMessage = reason
+        timeline.freeze(at: uptime())
+        backgroundCapture = false
         cancelResourceCheck()
         cancelTranslationPreparation()
-        // Close the audio gate first and invalidate every recognition / translation token.
-        capture.stop(); assistant.stopped(); stopTextWork() // Keep the last scalar input report for diagnostics.
+        releaseInput(keepingMeeting: false)
+        assistant.stopped()
+        stopTextWork()
+    }
+
+    private func releaseInput(keepingMeeting: Bool) {
+        runID = nil
+        capture.stop()
+        authorized = false
         startTask?.cancel(); startTask = nil; resultTask?.cancel(); resultTask = nil
         inputs?.finish(); inputs = nil
         if let old = analyzer {
-            analyzer = nil; phase = .stopping
+            analyzer = nil
             cleanupTask = Task { [weak self] in
                 await old.cancelAndFinishNow()
-                guard let self, self.phase == .stopping else { return }
-                self.phase = .idle; self.cleanupTask = nil
+                guard let self else { return }
+                self.cleanupTask = nil
+                self.phase = self.phase == .pausing ? .paused : .idle
             }
-        } else if phase != .stopping { phase = .idle }
+        }
+        // Ending while a pause is draining must never resurrect the paused meeting.
+        if cleanupTask != nil { phase = keepingMeeting ? .pausing : .stopping }
+        else { phase = keepingMeeting ? .paused : .idle }
     }
+
     func clear() {
         stop()
         assistant.clear()
@@ -515,13 +595,18 @@ import CoreMedia
         if let liveID { _ = transcript.begin(liveID) } else { transcript.clear() }
         replyPin.clear(); replies = []; replySource = "固定句库"
         meetingStartedAt = liveID == nil ? nil : Date()
-        stoppedDuration = 0; meetingID = liveID ?? UUID()
+        timeline = MeetingTimeline(); previousMetrics = AudioMetrics(); meetingID = liveID ?? UUID()
         audio = AudioSnapshot(); translationLatency = LatencyWindow(); translationWait = LatencyWindow()
         translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
     }
+    func foreground() { inBackground = false }
+
     func background() {
-        assistant.revoke()
-        if phase != .idle || !translationWork.isEmpty { stop(reason: "应用进入后台，已停止。请手动重新开始。") }
+        inBackground = true
+        assistant.revoke(keepingAnswer: true)
+        if phase == .running && mode == .live && backgroundCapture { return }
+        interrupt(reason: "应用已进入后台，采集已关闭。")
+        if phase == .idle && !translationWork.isEmpty { stopTextWork() }
         cancelResourceCheck()
         cancelTranslationPreparation()
         authorized = false

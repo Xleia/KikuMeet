@@ -10,6 +10,7 @@ struct AppFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 struct AudioSnapshot: Sendable {
+    var identity: InputIdentity?
     var input = "未采集"
     var rate: Double = 0
     var channels: Int = 0
@@ -108,7 +109,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         guard ports.count == 1, let port = ports.first else { return false }
         return rule.permits(identity(port))
     }
-    func start(kind: InputKind, target: AVAudioFormat?,
+    func start(kind: InputKind, required: InputIdentity?, target: AVAudioFormat?,
                input: AsyncStream<AnalyzerInput>.Continuation?,
                onMetrics: @escaping @MainActor @Sendable (AudioMetrics) -> Void,
                onFailure: @escaping @MainActor @Sendable (String) -> Void) throws -> AudioSnapshot {
@@ -120,6 +121,9 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             let choices = (session.availableInputs ?? []).filter { Self.identity($0)?.kind == kind }
             guard choices.count == 1, let port = choices.first, let expected = Self.identity(port) else {
                 throw AppFailure(kind == .external ? "未找到唯一 USB 音频输入。检查采集设备是否真的支持输入。" : "未找到唯一内置麦克风。请断开其他音源后重试。")
+            }
+            guard required == nil || required == expected else {
+                throw AppFailure("音源与本场不一致。请接回原设备，或结束后另开会议。")
             }
             try session.setPreferredInput(port)
             let rule = RouteGuard(expected: expected)
@@ -140,8 +144,8 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             let fail: @Sendable (String) -> Void = Self.failureHandler(gate: localGate, handler: onFailure)
             let center = NotificationCenter.default
             observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil, using: Self.routeObserver(rule: rule, fail: fail)))
-            observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil, using: Self.notificationHandler("音频中断：已停止，请手动重新开始。", fail: fail)))
-            observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil, using: Self.notificationHandler("音频服务已重置，请手动重新开始。", fail: fail)))
+            observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil, using: Self.notificationHandler("系统中断音频，请核验音源。", fail: fail)))
+            observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil, using: Self.notificationHandler("音频服务已重置，请核验音源。", fail: fail)))
             observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: newEngine, queue: nil, using: Self.notificationHandler("音频配置改变，已停止。请重新核验输入。", fail: fail)))
             node.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(rule: rule, gate: localGate, pool: pool, continuation: continuation, fail: fail))
             tapInstalled = true
@@ -157,7 +161,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 }
             }
             worker = Self.consume(stream, pool: pool, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, meter: meter, fail: fail)
-            return AudioSnapshot(input: "\(port.portName) [\(port.portType.rawValue)]", rate: format.sampleRate, channels: Int(format.channelCount))
+            return AudioSnapshot(identity: expected, input: "\(port.portName) [\(port.portType.rawValue)]", rate: format.sampleRate, channels: Int(format.channelCount))
         } catch { stop(); throw error }
     }
     var isAccepting: Bool { gate?.isOpen() == true }
@@ -184,7 +188,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         { notification in
             let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
             if !matches(rule) || reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
-                fail("输入断开或切换：已停止，不会自动改用手机麦克风。")
+                fail("输入断开或切换，请接回原音源。不会自动切换麦克风。")
             }
         }
     }

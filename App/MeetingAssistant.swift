@@ -85,13 +85,13 @@ import Combine
         lastDetected = nil
         resetQuestion()
     }
-    func revoke() {
+    func revoke(keepingAnswer: Bool = false) {
         permission = MeetingPermission()
         automaticWriter = nil
         authorizedRevision = nil
         cache.removeAll()
         cancelReport()
-        invalidateAnswer()
+        if keepingAnswer { cancelAnswer() } else { invalidateAnswer() }
     }
     func setCaptions(_ value: Bool) {
         permission.captions = live && value
@@ -212,7 +212,7 @@ import Combine
     }
 
     // Called only after an accepted final, never after a translation update or provisional text.
-    func received(_ transcript: Transcript) {
+    func received(_ transcript: Transcript, allowAutomatic: Bool = true) {
         guard live else { return }
         if let question, !question.matches(transcript.row(id: question.id)) { resetQuestion() }
         if let lastDetected, !lastDetected.matches(transcript.row(id: lastDetected.id)) { self.lastDetected = nil }
@@ -223,7 +223,7 @@ import Combine
         guard !pinned else { return }
         resetQuestion()
         question = latest
-        if permission.automatic, let writer = automaticWriter, writer.serviceRevision == authorizedRevision {
+        if allowAutomatic, permission.automatic, let writer = automaticWriter, writer.serviceRevision == authorizedRevision {
             generateAnswer(writer: writer, transcript: transcript)
         }
     }

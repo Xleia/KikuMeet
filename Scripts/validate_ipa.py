@@ -43,7 +43,11 @@ def verify_ipa(path,bundle):
             if p.get(k)!=v: raise ValueError(f'Info.plist {k}: expected {v}, got {p.get(k)}')
         if p.get('CFBundleSupportedPlatforms')!=['iPhoneOS']: raise ValueError('not iPhoneOS bundle')
         if not p.get('NSMicrophoneUsageDescription'): raise ValueError('microphone purpose missing')
-        if p.get('UIBackgroundModes'): raise ValueError('unexpected background modes')
+        version = p['CFBundleShortVersionString']
+        continuous = (re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
+                      and tuple(map(int, version.split('.'))) >= (0, 3, 2))
+        if p.get('UIBackgroundModes', []) != (['audio'] if continuous else []):
+            raise ValueError('unexpected background modes for this release')
         if p.get('UIRequiredDeviceCapabilities') and 'arm64' not in p['UIRequiredDeviceCapabilities']: print('Note: optional capabilities key present')
         print('Info.plist:',p['CFBundleIdentifier'],p['CFBundleShortVersionString'],p['MinimumOSVersion'],p['DTPlatformName'])
         print(verify_macho(z.read(prefix+'Asakai')))

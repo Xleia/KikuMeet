@@ -131,14 +131,14 @@ struct PreparationEditor: View {
                 }
                 Section {
                     Button("清空会前准备", role: .destructive) { clear = true }
-                } footer: { Text("仅存于内存。停止本场会议会清除会前信息和汇报。") }
+                } footer: { Text("仅存于内存。暂停时保留，结束本场会议会清除会前信息和汇报。") }
             }
             .navigationTitle("编辑会前准备").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                if meeting.phase == .running {
+                if meeting.phase != .idle {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("停止", role: .destructive) { meeting.stop(); dismiss() }
+                        MeetingControls(model: meeting)
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -209,9 +209,9 @@ struct MeetingReportView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("编辑") { editing = true }.disabled(assistant.reporting)
                 }
-                if meeting.phase == .running {
+                if meeting.phase != .idle {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("停止", role: .destructive) { meeting.stop(); dismiss() }
+                        MeetingControls(model: meeting)
                     }
                 }
             }

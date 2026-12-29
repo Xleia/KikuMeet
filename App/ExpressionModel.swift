@@ -22,7 +22,10 @@ struct ExpressionServices: Sendable {
     func limited(_ request: ExpressionRequest, config: ExpressionConfig, speed: ExpressionSpeed) async throws -> String {
         try await withThrowingTaskGroup(of: String.self) { group in
             defer { group.cancelAll() }
-            group.addTask { try await generate(request, config, speed) }
+            group.addTask {
+                try Task.checkCancellation()
+                return try await generate(request, config, speed)
+            }
             group.addTask {
                 try await Task.sleep(for: .seconds(max(1, min(config.timeout, 60))))
                 throw ExpressionFailure.timeout

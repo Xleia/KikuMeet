@@ -21,7 +21,7 @@ struct AssistantOptions: View {
                 if on { confirmAutomatic = true } else { assistant.setAutomatic(false, writer: writer) }
             })).disabled(!assistant.live || !writer.config.enabled)
         } header: { Text("本场 AI 授权") } footer: {
-            Text("开始会议后可开启。修改条数会关闭字幕授权，需重新确认。自动模式会向已配置服务发送新识别的问题或请求。停止或进入后台时撤销授权。不会自动发言。")
+            Text("开始会议后可开启。修改条数会关闭字幕授权，需重新确认。自动模式会向已配置服务发送新识别的问题或请求。结束或进入后台时撤销授权。不会自动发言。")
         }
         .sheet(isPresented: $edit) { PreparationEditor(assistant: assistant, writer: writer, meeting: meeting) }
         .alert("允许本场附带定稿字幕？", isPresented: $confirmContext) {

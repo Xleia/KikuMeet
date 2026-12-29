@@ -246,7 +246,7 @@ struct ExpressionReader: View {
                 Spacer()
                 Button("Aa") { options = true }.frame(width:44,height:44)
                 if meeting.phase != .idle {
-                    Button("停止",role:.destructive) { meeting.stop() }.buttonStyle(.bordered)
+                    MeetingControls(model: meeting)
                 }
             }
             ScrollViewReader { proxy in
