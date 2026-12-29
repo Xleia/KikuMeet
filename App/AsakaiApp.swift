@@ -138,7 +138,7 @@ struct MeetingView: View {
         if model.busy { return "正在处理任务…" }
         return model.translationStatus.isReady ? "已准备就绪" : "中文资源未就绪，仍可使用日语字幕"
     }
-    var body: some View {
+    private var meetingLayout: some View {
         GeometryReader { geo in
             if MeetingLayoutPolicy.usesLandscape(width: Double(geo.size.width), height: Double(geo.size.height)) {
                 workspace(wide: true)
@@ -151,66 +151,83 @@ struct MeetingView: View {
             }
         }
         .background(canvas).tint(accent).preferredColorScheme(scheme)
-        .task {
-            guard !loaded else { return }
-            loaded = true
-            if let kind = InputKind(rawValue: savedInput) { model.selectInput(kind) }
-            model.fastCaptions = jpFast; model.quickChinese = zhFast
-            model.refreshResources()
-        }
-        .onChange(of: model.phase) { _, phase in
-            UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && (phase == .running || reading)
-            if phase == .running { page = .meeting }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                model.foreground()
-                UIApplication.shared.isIdleTimerDisabled = reading || model.phase == .running
-                refreshUSB()
-            }
-            if phase == .background {
-                reading = false; softKeyboard = false
-                UIApplication.shared.isIdleTimerDisabled = false
-                model.background(); tool = nil; confirmStart = false; confirmClear = false
-            }
-        }
-        .onChange(of: assistant.count) { _, _ in writer.cancel() }
-        .onChange(of: assistant.preference) { _, _ in writer.cancel() }
-        .onChange(of: assistant.useBuiltIns) { _, _ in assistant.cancelReport(); writer.cancel() }
-        .onChange(of: customGlossary) { _, _ in assistant.cancelReport(); assistant.invalidateAnswer(); writer.cancel() }
-        .onChange(of: writer.style) { _, _ in assistant.invalidateAnswer() }
-        .onChange(of: writer.speed) { _, _ in assistant.invalidateAnswer() }
-        .onChange(of: model.meetingID) { _, _ in
-            follow.reset(); tone = .confirm; reading = false; expanded = false
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
-                softKeyboard = frame.height > 110
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in softKeyboard = false }
-        .onChange(of: reading) { _, value in
-            UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && (value || model.phase == .running)
-        }
-        .fullScreenCover(isPresented: $reading) {
-            if let version = writer.current?.version {
-                ExpressionReader(meeting: model, version: version).preferredColorScheme(scheme).tint(accent)
-            }
-        }
-        .onChange(of: model.visibleReply?.rowID) { _, _ in tone = .confirm }
-        .onChange(of: model.visibleReply?.question) { _, _ in tone = .confirm }
-        .sheet(item: $tool) { item in toolView(item).preferredColorScheme(scheme).tint(accent) }
-        .alert("开始新会议", isPresented: $confirmStart) {
-            Button("取消", role: .cancel) {}
-            Button(hasHistory || writer.hasWork ? "确认并开始新会议" : "确认并开始") { model.authorized = true; startNow() }
-        } message: {
-            Text("请确认有权处理所选音源（\(model.kind.rawValue)）。" + (hasHistory || writer.hasWork ? "\n成功开始后将清除之前的字幕、回答、草稿和生成记录。启动失败会保留上一场。" : "\n只有确认后才会开启采集。"))
-        }
-        .alert("清空本场字幕？", isPresented: $confirmClear) {
-            Button("取消", role: .cancel) {}
-            Button("结束并清空", role: .destructive) { model.clear() }
-        } message: { Text("删除本场字幕、回答、会前准备、汇报、草稿和生成记录。保留收藏。") }
     }
+
+    private var meetingLifecycle: some View {
+        meetingLayout
+            .task {
+                guard !loaded else { return }
+                loaded = true
+                if let kind = InputKind(rawValue: savedInput) { model.selectInput(kind) }
+                model.fastCaptions = jpFast; model.quickChinese = zhFast
+                model.refreshResources()
+            }
+            .onChange(of: model.phase) { _, phase in
+                UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && (phase == .running || reading)
+                if phase == .running { page = .meeting }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    model.foreground()
+                    UIApplication.shared.isIdleTimerDisabled = reading || model.phase == .running
+                    refreshUSB()
+                }
+                if phase == .background {
+                    reading = false; softKeyboard = false
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    model.background(); tool = nil; confirmStart = false; confirmClear = false
+                }
+            }
+    }
+
+    private var assistantObservers: some View {
+        meetingLifecycle
+            .onChange(of: assistant.count) { _, _ in writer.cancel() }
+            .onChange(of: assistant.preference) { _, _ in writer.cancel() }
+            .onChange(of: assistant.useBuiltIns) { _, _ in assistant.cancelReport(); writer.cancel() }
+            .onChange(of: customGlossary) { _, _ in assistant.cancelReport(); assistant.invalidateAnswer(); writer.cancel() }
+            .onChange(of: writer.style) { _, _ in assistant.invalidateAnswer() }
+            .onChange(of: writer.speed) { _, _ in assistant.invalidateAnswer() }
+    }
+
+    private var readingControls: some View {
+        assistantObservers
+            .onChange(of: model.meetingID) { _, _ in
+                follow.reset(); tone = .confirm; reading = false; expanded = false
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                    softKeyboard = frame.height > 110
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in softKeyboard = false }
+            .onChange(of: reading) { _, value in
+                UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && (value || model.phase == .running)
+            }
+            .fullScreenCover(isPresented: $reading) {
+                if let version = writer.current?.version {
+                    ExpressionReader(meeting: model, version: version).preferredColorScheme(scheme).tint(accent)
+                }
+            }
+    }
+
+    var body: some View {
+        readingControls
+            .onChange(of: model.visibleReply?.rowID) { _, _ in tone = .confirm }
+            .onChange(of: model.visibleReply?.question) { _, _ in tone = .confirm }
+            .sheet(item: $tool) { item in toolView(item).preferredColorScheme(scheme).tint(accent) }
+            .alert("开始新会议", isPresented: $confirmStart) {
+                Button("取消", role: .cancel) {}
+                Button(hasHistory || writer.hasWork ? "确认并开始新会议" : "确认并开始") { model.authorized = true; startNow() }
+            } message: {
+                Text("请确认有权处理所选音源（\(model.kind.rawValue)）。" + (hasHistory || writer.hasWork ? "\n成功开始后将清除之前的字幕、回答、草稿和生成记录。启动失败会保留上一场。" : "\n只有确认后才会开启采集。"))
+            }
+            .alert("清空本场字幕？", isPresented: $confirmClear) {
+                Button("取消", role: .cancel) {}
+                Button("结束并清空", role: .destructive) { model.clear() }
+            } message: { Text("删除本场字幕、回答、会前准备、汇报、草稿和生成记录。保留收藏。") }
+    }
+
     private func requestStart() {
         guard canStart else { return }
         if hasHistory || writer.hasWork || !model.authorized { confirmStart = true } else { startNow() }
