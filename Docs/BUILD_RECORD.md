@@ -1,8 +1,25 @@
 # KikuMeet 构建及测试记录
 
-## 2026-12-29 · v0.2.4 (8) 本地开发检查
+## 2026-12-29 · v0.2.4 (8)
 
-Windows 本地工程与共享 Scheme 一致性检查通过，Python 脚本测试 9 项通过。新增 3 项核心及 2 项 iOS 专用回归用例。当前环境没有 Swift 编译器，语法解析无法验证类型或执行 XCTest。待 full 构建后核对 34 项核心和 14 项 iOS 专用测试。未生成本版 IPA，真机验收仍待进行。
+[第 16 次完整构建](https://github.com/Xleia/KikuMeet/actions/runs/52445998272/job/162240256635) 通过。来源为 `develop` 的 [83f83ae](https://github.com/Xleia/KikuMeet/commit/83f83ae310aaa36aa17da8c1f02e65ed02f48e77)，使用 `macos-26-intel`、Xcode 26.6 和 iOS 26.5 SDK。尚未合并到 `main`。
+
+| 范围 | 结果 |
+|---|---|
+| Windows 本地 | 工程与共享 Scheme 一致，Python 测试 9 项通过。Swift 测试在 Actions 执行 |
+| Actions 工程及脚本 | 工程、共享 Scheme 和 plist 检查通过，Python 测试 9 项通过 |
+| SwiftPM | CoreTests 34 项通过 |
+| iPhone 17 Pro Max 模拟器，iOS 26.5 | 48 项通过，0 失败。包含上述 34 项核心测试和 14 项 DevicePipelineTests |
+| iPhoneOS Release | 打包、校验和上传成功。下载后复核为 0.2.4 (8)、`com.asakai.practice`、最低 iOS 26.0、arm64 真机、未签名，ZIP 结构和 CRC 均通过 |
+
+[下载 Asakai-unsigned.zip](https://github.com/Xleia/KikuMeet/actions/runs/52445998272/artifacts/18113347704)（2027-01-05 04:18 UTC 到期）。外层 ZIP 与 GitHub 摘要一致，内层 IPA 与包内校验文件一致。`device-validation.txt` 确认使用 `full` 模式及上述代码提交。
+
+| 文件 | 字节数 | SHA-256 |
+|---|---:|---|
+| Asakai-unsigned.zip | 589,999 | `99100cad2db821f1316073b5af924c8087fd484d6183fe9a37da017cc11ca7cc` |
+| Asakai.ipa | 588,811 | `e72dd5fb3bc0ef76c562c19e8b750c5620bcb9f122b7833230f26ae13a2ffcb2` |
+
+编译测试时，`Tests/DevicePipelineTests.swift:118` 的资源准备闭包触发非 Sendable 警告。切换到 Swift 6 语言模式前需处理。日志另有跳过 AppIntents 元数据提取和模拟器启动指标上报失败的提示。未验证 iOS 27 或真机表现，重签安装、音频、离线资源和长会话仍需按[真机验收清单](DEVICE_CHECKLIST.md)实测。
 
 ## 2026-12-28 · v0.2.3 (7)
 

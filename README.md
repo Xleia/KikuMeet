@@ -10,7 +10,7 @@
 
 `develop` 增加定稿处理明细，分离原文修订和翻译重试，修正资源取消与临时字幕时间判定。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
 
-本版待 full 构建和[真机验收](Docs/DEVICE_CHECKLIST.md)。[第 15 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52317648210) 的 43 项模拟器测试及 IPA 均属于 v0.2.3，详见[构建记录](Docs/BUILD_RECORD.md)。安装前须核对提交、版本和构建号。
+[第 16 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52445998272)已通过，来自 `develop` 的 `83f83ae`。iOS 26.5 模拟器共 48 项测试通过。可[下载未签名 IPA 压缩包](https://github.com/Xleia/KikuMeet/actions/runs/52445998272/artifacts/18113347704)，按[构建记录](Docs/BUILD_RECORD.md)核对摘要，再用 SideStore 重签安装。本版待[真机验收](Docs/DEVICE_CHECKLIST.md)，尚未合并到 `main`。
 
 ## 2. Windows 第一次准备
 

@@ -1,6 +1,6 @@
 # KikuMeet 会议助手 — 后续开发路线图
 
-更新日期：2026-12-28  
+更新日期：2026-12-29
 文档性质：持续维护的开发计划，不代表所有计划功能均已实现。具体版本以代码、Actions 与真机验收记录为准。
 
 ## 1. 产品目标与约束
@@ -26,9 +26,9 @@
 | v0.2.1 (5) | 已合并 main | UI 重构、横屏自动字幕、整场内存历史、设置及快捷设置；[构建成功记录](https://github.com/Xleia/KikuMeet/actions/runs/52253223587) |
 | v0.2.2 (6) | 模拟器编译失败 | [第 12 次运行](https://github.com/Xleia/KikuMeet/actions/runs/52261806957) 核心测试通过，诊断页 P95 字符串插值缺少右括号，未打包 |
 | v0.2.3 (7) | develop 稳定性修复 | [代码提交](https://github.com/Xleia/KikuMeet/commit/d2ca0eadb0201c5667880145817006801a2ade9d) 修复诊断页、启动失败时丢失历史、状态判断、字幕索引及音频缓冲。详见[构建记录](BUILD_RECORD.md) |
-| v0.2.4 (8) | 开发中 | 定稿分类诊断、翻译重试与选句隔离、资源复查、临时字幕顺序保护、首页和双栏布局优化。待 full 及真机验收 |
+| v0.2.4 (8) | 已提交 develop，已构建，待真机验收 | [83f83ae](https://github.com/Xleia/KikuMeet/commit/83f83ae310aaa36aa17da8c1f02e65ed02f48e77) 包含定稿分类诊断、翻译重试与选句隔离、资源复查、临时字幕顺序保护、首页和双栏布局优化。[第 16 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52445998272)通过 |
 
-`main` 保持 v0.2.1，v0.2.3 延续 v0.2.2 的功能范围，待真机专项回归。
+`main` 保持 v0.2.1。当前使用 v0.2.4 (8) 进行真机专项回归。
 
 详细实现见 [v0.2.1 开发记录](V021_DEVELOPMENT.md) 与 [v0.2.2 开发记录](V022_DEVELOPMENT.md)。
 
@@ -53,7 +53,7 @@
 
 | ID | 优先级 | 验收内容 | 状态 |
 |---|---|---|---|
-| A01 | P0 | 运行 full，核对 34 项核心、14 项 iOS 专用 XCTest（共 48 项模拟器测试）、9 项 Python 测试及 arm64 Release 打包 | 本版待构建。上版记录见 [BUILD_RECORD](BUILD_RECORD.md) |
+| A01 | P0 | 运行 full，核对 34 项核心、14 项 iOS 专用 XCTest（共 48 项模拟器测试）、9 项 Python 测试及 arm64 Release 打包 | 已通过，下载后已核验 IPA。见[构建记录](BUILD_RECORD.md) |
 | A02 | P0 | SideStore 覆盖安装；设置中确认 0.2.4 (8)，Bundle ID 不变 | 待真机 |
 | A03 | P0 | 横屏顶栏单行，历史约 35%、主区约 65%；无无关设置，字幕和回答独立滚动，常规字号尽量同时看到完整回答 | 待真机 |
 | A04 | P0 | 连续朗读超过 30 个可区分定稿片段；最早字幕仍在，真实重复保留，回看不强制跳转，停止及启动失败后保留 | 待真机 |
