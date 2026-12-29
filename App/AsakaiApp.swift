@@ -94,10 +94,11 @@ struct MeetingView: View {
     init(model: MeetingModel) {
         self.model = model
         self.assistant = model.assistant
+        self.writer = model.writer
     }
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @StateObject private var writer = ExpressionModel()
+    @ObservedObject private var writer: ExpressionModel
     @State private var expanded = false
     @State private var reading = false
     @State private var softKeyboard = false
@@ -160,7 +161,6 @@ struct MeetingView: View {
         .onChange(of: model.phase) { _, phase in
             UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && (phase == .running || reading)
             if phase == .running { page = .meeting }
-            if phase == .stopping || phase == .idle { writer.suspend() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -169,7 +169,7 @@ struct MeetingView: View {
                 refreshUSB()
             }
             if phase == .background {
-                writer.suspend(); reading = false; softKeyboard = false
+                reading = false; softKeyboard = false
                 UIApplication.shared.isIdleTimerDisabled = false
                 model.background(); tool = nil; confirmStart = false; confirmClear = false
             }
@@ -177,12 +177,11 @@ struct MeetingView: View {
         .onChange(of: assistant.count) { _, _ in writer.cancel() }
         .onChange(of: assistant.preference) { _, _ in writer.cancel() }
         .onChange(of: assistant.useBuiltIns) { _, _ in assistant.cancelReport(); writer.cancel() }
-        .onChange(of: writer.serviceRevision) { _, _ in assistant.revoke() }
         .onChange(of: customGlossary) { _, _ in assistant.cancelReport(); assistant.invalidateAnswer(); writer.cancel() }
         .onChange(of: writer.style) { _, _ in assistant.invalidateAnswer() }
         .onChange(of: writer.speed) { _, _ in assistant.invalidateAnswer() }
         .onChange(of: model.meetingID) { _, _ in
-            follow.reset(); tone = .confirm; writer.reset(); reading = false; expanded = false
+            follow.reset(); tone = .confirm; reading = false; expanded = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {

@@ -47,6 +47,26 @@ class VersionedIpaTests(unittest.TestCase):
         digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
         self.assertEqual((self.folder / (name + '.sha256')).read_text().split(), [digest, name])
 
+    def test_release_config_must_match_before_publication(self):
+        config = self.folder / 'Base.xcconfig'
+        config.write_text('MARKETING_VERSION = 0.3.3\nCURRENT_PROJECT_VERSION = 12\n', encoding='utf-8')
+        for version, build in [('0.3.2', '12'), ('0.3.3', '11')]:
+            with self.subTest(version=version, build=build):
+                self.fixture(version=version, build=build, modes=['audio'])
+                with self.assertRaisesRegex(ValueError, 'release configuration'):
+                    publish_ipa(self.source, self.bundle, self.folder, config)
+                self.assertEqual(list(self.folder.glob('*.ipa*')), [])
+        self.fixture(version='0.3.3', build='12', modes=['audio'])
+        self.assertEqual(publish_ipa(self.source, self.bundle, self.folder, config), 'KikuMeet-v0.3.3.ipa')
+
+    def test_invalid_metadata_types_do_not_publish(self):
+        for kwargs in [{'version': 123}, {'build': 12}]:
+            with self.subTest(kwargs=kwargs):
+                self.fixture(**kwargs)
+                with self.assertRaises(ValueError):
+                    publish_ipa(self.source, self.bundle, self.folder)
+                self.assertEqual(list(self.folder.glob('*.ipa*')), [])
+
     def test_continuous_meeting_requires_audio_only(self):
         self.fixture(version='0.3.2', build='11', modes=['audio'])
         self.assertEqual(publish_ipa(self.source, self.bundle, self.folder), 'KikuMeet-v0.3.2.ipa')

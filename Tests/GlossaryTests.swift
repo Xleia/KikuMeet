@@ -113,5 +113,10 @@ final class GlossaryTests: XCTestCase {
         let spans = ITGlossary.readings(in: input, custom: [local])
         XCTAssertEqual(spans.map { String(input[$0.0]) }, ["疎通確認", "API"])
         XCTAssertEqual(spans.map { $0.1 }, ["そつうかくにん", "えーぴーあい"])
+        let compound = "🎧 API仕様書"
+        let preferred = GlossaryEntry(term: "仕様書", reading: "しようがき", meaning: "本地读音")
+        let nested = ITGlossary.readings(in: compound, custom: [preferred])
+        XCTAssertEqual(nested.last.map { String(compound[$0.0]) }, "仕様書")
+        XCTAssertEqual(nested.last?.1, "しようがき")
     }
 }

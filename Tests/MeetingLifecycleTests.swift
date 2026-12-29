@@ -111,10 +111,12 @@ final class MeetingLifecycleTests: XCTestCase {
     @MainActor func testPausedMeetingKeepsIdentityClockDraftAndPermissions() async {
         var now = 7.0
         let model = MeetingModel(uptime: { now })
+        let mic = InputIdentity(uid: "fixture-mic", kind: .microphone)
         let draft = MeetingPreparation(today: "自拟练习")
         model.assistant.save(draft, useBackground: true)
         model.authorized = true
-        await model.start(using: { _ in AudioSnapshot() })?.value
+        await model.start(using: { _ in AudioSnapshot(identity: mic) })?.value
+        model.writer.draft = "稍后确认"
         let original = model.meetingID, date = model.meetingStartedAt
         model.assistant.supplement = "补充练习"
         model.assistant.setCaptions(true)
@@ -131,7 +133,7 @@ final class MeetingLifecycleTests: XCTestCase {
         XCTAssertNil(model.start(using: { _ in AudioSnapshot() }))
         let task = model.resume { id in
             XCTAssertNotEqual(id, original)
-            return AudioSnapshot()
+            return AudioSnapshot(identity: mic)
         }
         XCTAssertEqual(model.phase, .resuming)
         XCTAssertNil(model.resume(using: { _ in AudioSnapshot() }))
@@ -144,6 +146,7 @@ final class MeetingLifecycleTests: XCTestCase {
         XCTAssertEqual(model.transcript.session, original)
         XCTAssertEqual(model.timeline.pauseCount, 1)
         XCTAssertEqual(model.timeline.resumeCount, 1)
+        XCTAssertEqual(model.writer.draft, "稍后确认")
         XCTAssertEqual(model.assistant.preparation, draft)
         XCTAssertEqual(model.assistant.supplement, "补充练习")
         XCTAssertTrue(model.assistant.permission.captions)
@@ -153,6 +156,22 @@ final class MeetingLifecycleTests: XCTestCase {
         XCTAssertEqual(model.elapsed, 15)
         XCTAssertFalse(model.assistant.live)
         XCTAssertNil(model.resume(using: { _ in AudioSnapshot() }))
+    }
+
+    @MainActor func testResumeRejectsUnknownAndEmptyDeviceIdentities() async {
+        for identity: InputIdentity? in [nil, InputIdentity(uid: "", kind: .microphone)] {
+            let model = MeetingModel()
+            model.authorized = true
+            await model.start(using: { _ in AudioSnapshot(identity: identity) })?.value
+            let original = model.meetingID
+            model.pause()
+            await model.resume(using: { _ in AudioSnapshot(identity: identity) })?.value
+            XCTAssertEqual(model.phase, .paused)
+            XCTAssertEqual(model.meetingID, original)
+            XCTAssertEqual(model.timeline.resumeCount, 0)
+            XCTAssertNotNil(model.errorMessage)
+            model.stop()
+        }
     }
 
     @MainActor func testFailedAndCancelledResumeRemainPausedUntilSameDeviceOpens() async {
@@ -254,17 +273,43 @@ final class MeetingLifecycleTests: XCTestCase {
         model.stop()
     }
 
+    @MainActor func testBackgroundCancelsPendingExpressionEvenWhenAudioContinues() async {
+        let suite = "LifecycleTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let services = ExpressionServices(generate: { _, _, _ in
+            XCTFail("A queued request should be cancelled before dispatch")
+            return "確認します。"
+        })
+        let model = MeetingModel(defaults: defaults, services: services)
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        model.writer.apply(.init(enabled: true))
+        model.setBackgroundCapture(true)
+        model.writer.draft = "会后确认"
+        let job = model.writer.submit()
+        XCTAssertTrue(model.writer.working)
+        model.background()
+        XCTAssertFalse(model.writer.working)
+        await job?.value
+        XCTAssertEqual(model.phase, .running)
+        XCTAssertEqual(model.writer.draft, "会后确认")
+        XCTAssertNil(model.writer.current)
+        model.stop()
+    }
+
     @MainActor func testOptionalBackgroundRevokesAIAndExpiresAtEnd() async {
         let suite = "LifecycleTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let writer = ExpressionModel(defaults: defaults)
-        let model = MeetingModel()
+        let model = MeetingModel(defaults: defaults)
+        let writer = model.writer
         model.assistant.save(.init(today: "准备"), useBackground: true)
         model.authorized = true
         await model.start(using: { _ in AudioSnapshot() })?.value
         writer.apply(ExpressionConfig(enabled: true))
         model.assistant.setCaptions(true)
+        writer.draft = "尚未发送"
         model.assistant.setAutomatic(true, writer: writer)
         XCTAssertTrue(model.assistant.permission.automatic)
         model.setBackgroundCapture(true)
@@ -282,13 +327,17 @@ final class MeetingLifecycleTests: XCTestCase {
         model.authorized = true
         await model.start(using: { _ in throw AppFailure("失败") })?.value
         XCTAssertEqual(model.meetingID, old)
+        XCTAssertEqual(writer.draft, "尚未发送")
         XCTAssertEqual(model.timeline.pauseCount, 1)
         model.authorized = true
         await model.start(using: { _ in AudioSnapshot() })?.value
         XCTAssertNotEqual(model.meetingID, old)
+        XCTAssertTrue(writer.draft.isEmpty)
         XCTAssertEqual(model.timeline.pauseCount, 0)
         XCTAssertFalse(model.backgroundCapture)
+        writer.draft = "新会议"
         model.clear()
+        XCTAssertTrue(writer.draft.isEmpty)
         XCTAssertNil(model.meetingStartedAt)
         XCTAssertNil(model.transcript.session)
     }

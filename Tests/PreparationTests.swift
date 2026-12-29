@@ -36,6 +36,9 @@ final class PreparationTests: XCTestCase {
         let result = try ReportDraft(topics: topics, output: good, local: false)
         XCTAssertEqual(result.lines.count, 2)
         XCTAssertEqual(result.text, good)
+        XCTAssertThrowsError(try ReportDraft(topics: topics, output: "修正しました。\n 要確認。", local: false)) {
+            XCTAssertEqual($0 as? ExpressionFailure, .clarify)
+        }
         for bad in ["修正しました。", good + "\n以上です。", "修正しました。\nテストする", "   \n "] {
             XCTAssertThrowsError(try ReportDraft(topics: topics, output: bad, local: false))
         }
@@ -88,6 +91,10 @@ final class PreparationTests: XCTestCase {
     }
     func testConflictAsksForClarificationInsteadOfSpeaking() {
         let data = Data(#"{"choices":[{"finish_reason":"stop","message":{"content":"要確認。"}}]}"#.utf8)
+        let mixed = Data(#"{"choices":[{"finish_reason":"stop","message":{"content":"明日対応します。\n要確認。"}}]}"#.utf8)
+        XCTAssertThrowsError(try RelayPayload.decode(mixed, api: .chat)) {
+            XCTAssertEqual($0 as? ExpressionFailure, .clarify)
+        }
         XCTAssertThrowsError(try RelayPayload.decode(data, api: .chat)) {
             XCTAssertEqual($0 as? ExpressionFailure, .clarify)
         }

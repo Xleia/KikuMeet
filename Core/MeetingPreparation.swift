@@ -68,6 +68,7 @@ struct MeetingPermission: Equatable, Sendable {
 
 struct GenerationContext: Equatable, Sendable {
     static let counts = [1, 3, 5, 10]
+    static func validCount(_ value: Int) -> Int { counts.contains(value) ? value : 5 }
     var preparation = ""
     var captions: [String] = []
     var terms: [String] = []
@@ -77,7 +78,7 @@ struct GenerationContext: Equatable, Sendable {
                      recent: ArraySlice<Segment>, count: Int, custom: [GlossaryEntry],
                      builtIns: Bool, preferences: String) -> Self {
         let background = grants.background ? preparation.summary : ""
-        let lines = grants.captions ? recent.suffix(counts.contains(count) ? count : 5).map(\.japanese) : []
+        let lines = grants.captions ? recent.suffix(validCount(count)).map(\.japanese) : []
         // Field labels like 今日计划 are UI text, never signals for term selection.
         let values = grants.background ? preparation.fields.map(\.value) : []
         let source = ([input] + values + lines).joined(separator: "\n")
@@ -128,6 +129,7 @@ struct ReportDraft: Equatable, Sendable {
     var text: String { lines.joined(separator: "\n") }
 
     init(topics: [PreparationLine], output: String, local: Bool) throws {
+        if !local { try RelayPayload.checkConflict(output) }
         let lines = output.split(whereSeparator: { $0.isNewline })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !topics.isEmpty, topics.count == lines.count, lines.allSatisfy({ line in

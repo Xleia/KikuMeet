@@ -39,6 +39,7 @@ struct ExpressionServices: Sendable {
 @MainActor final class ExpressionModel: ObservableObject {
     private let services: ExpressionServices
     private let defaults: UserDefaults
+    private let onServiceChange: @MainActor () -> Void
     @Published private(set) var serviceRevision = UUID()
     @Published private(set) var config: ExpressionConfig
     @Published private(set) var favorites: [ExpressionRecord]
@@ -65,7 +66,9 @@ struct ExpressionServices: Sendable {
     var hasWork: Bool { !log.history.isEmpty || !input.isEmpty }
     var showOld: Bool { current != nil && (working || failed || current?.input != input) }
 
-    init(services: ExpressionServices = ExpressionServices(), defaults: UserDefaults = .standard) {
+    init(services: ExpressionServices = ExpressionServices(), defaults: UserDefaults = .standard,
+         onServiceChange: @escaping @MainActor () -> Void = {}) {
+        self.onServiceChange = onServiceChange
         self.services = services
         self.defaults = defaults
         let decoder = JSONDecoder()
@@ -79,6 +82,7 @@ struct ExpressionServices: Sendable {
 
     func apply(_ value: ExpressionConfig) {
         cancel()
+        onServiceChange()
         config = value
         serviceRevision = UUID()
         defaults.set(try? JSONEncoder().encode(value), forKey: "expression.config")
@@ -114,6 +118,7 @@ struct ExpressionServices: Sendable {
         note = nil
         let service = services, settings = config, tier = speed
         let job = Task { [weak self] in
+            guard !Task.isCancelled, self?.token == id else { return }
             var reason: String?
             var output: String?
             var local = !settings.enabled
@@ -181,6 +186,7 @@ struct ExpressionServices: Sendable {
         translating = true
         backError = nil
         backTask = Task { [weak self] in
+            guard !Task.isCancelled, self?.backToken == id else { return }
             let result = try? await service.backTranslate(version.text)
             guard let self, self.backToken == id, !Task.isCancelled else { return }
             self.translating = false

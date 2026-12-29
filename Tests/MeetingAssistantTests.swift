@@ -145,6 +145,97 @@ final class MeetingAssistantTests: XCTestCase {
         XCTAssertNil(assistant.answer)
     }
 
+    @MainActor func testAnswerConfirmationRejectsChangedContextAndRevokedPreview() async throws {
+        let service = ExpressionServices(generate: { _, _, _ in
+            XCTFail("Stale preview must not reach the configured service")
+            return "確認します。"
+        })
+        let model = MeetingModel(defaults: isolatedDefaults(), services: service)
+        let assistant = model.assistant, writer = model.writer
+        writer.apply(.init(enabled: true))
+        assistant.began()
+        assistant.setCaptions(true)
+        var transcript = Transcript()
+        let run = transcript.begin()
+        let before = AudioSpan(start: 0, end: 5)
+        _ = transcript.accept(.init(session: run, span: before, text: "昨日の件です。", final: true))
+        _ = transcript.accept(.init(session: run, span: .init(start: 5, end: 8), text: "可能ですか。", final: true))
+        assistant.received(transcript)
+        let shown = try XCTUnwrap(assistant.previewAnswer(writer: writer, transcript: transcript))
+        XCTAssertTrue(assistant.pinned)
+        _ = transcript.accept(.init(session: run, span: before, text: "今日の件です。", final: true))
+        assistant.received(transcript)
+        XCTAssertEqual(shown.request.context.captions, ["昨日の件です。"])
+        XCTAssertNil(assistant.generateAnswer(writer: writer, transcript: transcript, confirming: shown))
+        XCTAssertFalse(assistant.answering)
+        XCTAssertNotNil(assistant.answerMessage)
+        assistant.setCaptions(false)
+        let next = try XCTUnwrap(assistant.previewAnswer(writer: writer, transcript: transcript))
+        model.background()
+        model.foreground()
+        XCTAssertNil(assistant.generateAnswer(writer: writer, transcript: transcript, confirming: next))
+        XCTAssertFalse(assistant.answering)
+    }
+
+    @MainActor func testPinnedContextRevisionInvalidatesAnswerButLaterRowsDoNot() async throws {
+        let service = ExpressionServices(generate: { _, _, _ in "確認します。" })
+        let model = MeetingModel(defaults: isolatedDefaults(), services: service)
+        let assistant = model.assistant, writer = model.writer
+        writer.apply(.init(enabled: true))
+        assistant.began()
+        assistant.setCaptions(true)
+        var transcript = Transcript()
+        let run = transcript.begin()
+        let before = AudioSpan(start: 0, end: 5)
+        _ = transcript.accept(.init(session: run, span: before, text: "昨日の件です。", final: true))
+        _ = transcript.accept(.init(session: run, span: .init(start: 5, end: 8), text: "可能ですか。", final: true))
+        assistant.received(transcript)
+        let shown = try XCTUnwrap(assistant.previewAnswer(writer: writer, transcript: transcript))
+        _ = transcript.accept(.init(session: run, span: .init(start: 8, end: 9), text: "別の件です。", final: true))
+        assistant.received(transcript)
+        await assistant.generateAnswer(writer: writer, transcript: transcript, confirming: shown)?.value
+        XCTAssertEqual(assistant.answer, "確認します。")
+        _ = transcript.accept(.init(session: run, span: before, text: "来月の件です。", final: true))
+        assistant.received(transcript)
+        XCTAssertNil(assistant.answer)
+        XCTAssertTrue(assistant.pinned)
+        XCTAssertFalse(assistant.answering)
+    }
+
+    @MainActor func testChangingServiceRevokesPermissionsAndCancelsInFlightReportImmediately() async {
+        let service = ExpressionServices(generate: { _, _, _ in "古い報告です。" })
+        let model = MeetingModel(defaults: isolatedDefaults(), services: service)
+        let assistant = model.assistant, writer = model.writer
+        writer.apply(.init(enabled: true))
+        assistant.save(.init(today: "确认"), useBackground: true)
+        assistant.began()
+        assistant.setCaptions(true)
+        assistant.setAutomatic(true, writer: writer)
+        let job = assistant.generateReport(writer: writer)
+        XCTAssertTrue(assistant.reporting)
+        writer.apply(.init(enabled: true, balanced: "other"))
+        XCTAssertEqual(assistant.permission, MeetingPermission())
+        XCTAssertFalse(assistant.reporting)
+        await job?.value
+        XCTAssertNil(assistant.report)
+        XCTAssertEqual(assistant.preparation.today, "确认")
+    }
+
+    @MainActor func testRewriteFailureKeepsPriorReportInsteadOfReplacingItWithFallback() async {
+        let service = ExpressionServices(generate: { request, _, _ in
+            if request.previous != nil { throw ExpressionFailure.timeout }
+            return "確認します。"
+        }, translate: { _ in XCTFail("Rewrite must preserve the original"); return "翻訳です。" })
+        let model = MeetingModel(defaults: isolatedDefaults(), services: service)
+        model.writer.apply(.init(enabled: true))
+        model.assistant.save(.init(today: "确认"), useBackground: false)
+        await model.assistant.generateReport(writer: model.writer)?.value
+        await model.assistant.generateReport(writer: model.writer, rephrase: true)?.value
+        XCTAssertEqual(model.assistant.report?.text, "確認します。")
+        XCTAssertEqual(model.assistant.report?.local, false)
+        XCTAssertNotNil(model.assistant.reportMessage)
+    }
+
     @MainActor func testPreferencesAloneSurviveMeetingBoundary() async {
         let defaults = isolatedDefaults()
         let assistant = MeetingAssistant(defaults: defaults)

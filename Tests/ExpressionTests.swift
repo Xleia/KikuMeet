@@ -44,6 +44,7 @@ final class ExpressionTests: XCTestCase {
             XCTAssertThrowsError(try RelayPayload.decode(Data(bad.utf8), api: .chat))
         }
         for bad in [response.replacingOccurrences(of: "completed", with: "incomplete"),
+                    response.replacingOccurrences(of: #""content":["#, with: #""content":[{"type":"output_text"},"#),
                     response.replacingOccurrences(of: "output_text", with: "refusal")] {
             XCTAssertThrowsError(try RelayPayload.decode(Data(bad.utf8), api: .responses))
         }

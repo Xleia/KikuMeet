@@ -38,10 +38,15 @@ enum ITGlossary {
     }
     static func sanitize(_ custom: [GlossaryEntry]) -> [GlossaryEntry] {
         var result: [GlossaryEntry] = []
+        var positions: [String: Int] = [:]
         for item in custom {
             guard let entry = normalized(item) else { continue }
-            if let index = result.firstIndex(where: { $0.term == entry.term }) { result[index] = entry }
-            else if result.count < customLimit { result.append(entry) }
+            if let index = positions[entry.term] {
+                result[index] = entry
+            } else if result.count < customLimit {
+                positions[entry.term] = result.count
+                result.append(entry)
+            }
         }
         return result
     }
@@ -164,25 +169,33 @@ enum ITGlossary {
     static func readings(in text: String, custom: [GlossaryEntry]) -> [(Range<String.Index>, String)] {
         let local = readingGroups(sanitize(custom))
         var spans: [(Range<String.Index>, String)] = []
-        var cursor = text.startIndex
-        while cursor < text.endIndex {
-            let first = text[cursor]
-            if cursor > text.startIndex, GlossaryIndex.katakana(first),
-               GlossaryIndex.katakana(text[text.index(before: cursor)]) {
-                cursor = text.index(after: cursor)
-                continue
+        func match(at start: String.Index, in groups: [Character: [GlossaryEntry]]) -> GlossaryEntry? {
+            let first = text[start]
+            guard let candidates = groups[first] else { return nil }
+            if start > text.startIndex {
+                let previous = text[text.index(before: start)]
+                if GlossaryIndex.katakana(first) && GlossaryIndex.katakana(previous) { return nil }
+                if GlossaryIndex.asciiWord(first) && GlossaryIndex.asciiWord(previous) { return nil }
             }
-            func match(_ entry: GlossaryEntry) -> Bool {
-                guard text[cursor...].hasPrefix(entry.term) else { return false }
-                if GlossaryIndex.asciiWord(first), cursor > text.startIndex,
-                   GlossaryIndex.asciiWord(text[text.index(before: cursor)]) { return false }
-                let end = text.index(cursor, offsetBy: entry.term.count)
+            return candidates.first { entry in
+                guard text[start...].hasPrefix(entry.term) else { return false }
+                let end = text.index(start, offsetBy: entry.term.count)
                 if let last = entry.term.last, GlossaryIndex.asciiWord(last), end < text.endIndex,
                    GlossaryIndex.asciiWord(text[end]) { return false }
                 return true
             }
-            if let entry = local[first]?.first(where: match) ?? readingIndex[first]?.first(where: match) {
+        }
+        // Reserve custom readings even when a longer built-in starts earlier.
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            let preferred = match(at: cursor, in: local)
+            if let entry = preferred ?? match(at: cursor, in: readingIndex) {
                 let end = text.index(cursor, offsetBy: entry.term.count)
+                if preferred == nil, !local.isEmpty,
+                   text[text.index(after: cursor)..<end].indices.contains(where: { match(at: $0, in: local) != nil }) {
+                    cursor = text.index(after: cursor)
+                    continue
+                }
                 spans.append((cursor..<end, entry.reading))
                 cursor = end
             } else { cursor = text.index(after: cursor) }

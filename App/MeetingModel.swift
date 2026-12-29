@@ -11,7 +11,8 @@ import CoreMedia
         case idle = "未开始", preparing = "准备中", running = "采集中"
         case pausing = "暂停中", paused = "已暂停", resuming = "恢复中", stopping = "释放中"
     }
-    let assistant = MeetingAssistant()
+    let assistant: MeetingAssistant
+    let writer: ExpressionModel
     @Published private(set) var mode: Mode = .live
     @Published private(set) var kind: InputKind = .microphone
     @Published var authorized = false
@@ -75,7 +76,13 @@ import CoreMedia
     private var resourceID: UUID?
     private var translationPrepID: UUID?
 
-    init(transcript: Transcript = Transcript(), uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    init(transcript: Transcript = Transcript(), uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         defaults: UserDefaults = .standard, services: ExpressionServices = ExpressionServices()) {
+        let assistant = MeetingAssistant(services: services, defaults: defaults)
+        self.assistant = assistant
+        writer = ExpressionModel(services: services, defaults: defaults) { [weak assistant] in
+            assistant?.revoke()
+        }
         self.uptime = uptime
         self.transcript = transcript
     }
@@ -290,7 +297,8 @@ import CoreMedia
                 guard self.runID == id else { return }
                 try Task.checkCancellation()
                 if resuming {
-                    guard snapshot.identity == self.audio.identity else {
+                    guard let original = self.audio.identity, original.kind == self.kind,
+                          RouteGuard(expected: original).permits(snapshot.identity) else {
                         throw AppFailure("音源与本场不一致。请接回原设备再继续。")
                     }
                     self.previousMetrics = self.audio.metrics
@@ -561,6 +569,7 @@ import CoreMedia
         cancelResourceCheck()
         cancelTranslationPreparation()
         releaseInput(keepingMeeting: false)
+        writer.suspend()
         assistant.stopped()
         stopTextWork()
     }
@@ -593,6 +602,7 @@ import CoreMedia
     private func resetMeeting(liveID: UUID? = nil) {
         objectWillChange.send()
         if let liveID { _ = transcript.begin(liveID) } else { transcript.clear() }
+        writer.reset()
         replyPin.clear(); replies = []; replySource = "固定句库"
         meetingStartedAt = liveID == nil ? nil : Date()
         timeline = MeetingTimeline(); previousMetrics = AudioMetrics(); meetingID = liveID ?? UUID()
@@ -603,6 +613,7 @@ import CoreMedia
 
     func background() {
         inBackground = true
+        writer.suspend()
         assistant.revoke(keepingAnswer: true)
         if phase == .running && mode == .live && backgroundCapture { return }
         interrupt(reason: "应用已进入后台，采集已关闭。")

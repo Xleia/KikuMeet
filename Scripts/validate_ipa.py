@@ -43,7 +43,9 @@ def verify_ipa(path,bundle):
             if p.get(k)!=v: raise ValueError(f'Info.plist {k}: expected {v}, got {p.get(k)}')
         if p.get('CFBundleSupportedPlatforms')!=['iPhoneOS']: raise ValueError('not iPhoneOS bundle')
         if not p.get('NSMicrophoneUsageDescription'): raise ValueError('microphone purpose missing')
-        version = p['CFBundleShortVersionString']
+        version = p.get('CFBundleShortVersionString')
+        if not isinstance(version, str):
+            raise ValueError('invalid KikuMeet version')
         continuous = (re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
                       and tuple(map(int, version.split('.'))) >= (0, 3, 2))
         if p.get('UIBackgroundModes', []) != (['audio'] if continuous else []):
@@ -55,12 +57,19 @@ def verify_ipa(path,bundle):
     return p
 
 
-def publish_ipa(path, bundle, output_dir):
+def publish_ipa(path, bundle, output_dir, version_config=None):
     info = verify_ipa(path, bundle)
     version = info['CFBundleShortVersionString']
     build = info.get('CFBundleVersion', '')
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or not re.fullmatch(r'[0-9]+', build):
+    if (not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
+            or not isinstance(build, str) or not re.fullmatch(r'[0-9]+', build)):
         raise ValueError('invalid KikuMeet version or build')
+    if version_config is not None:
+        config = Path(version_config).read_text(encoding='utf-8')
+        for key, expected in [('MARKETING_VERSION', version), ('CURRENT_PROJECT_VERSION', build)]:
+            values = re.findall(rf'^[ \t]*{key}[ \t]*=[ \t]*([^/\s]+)[ \t]*(?://.*)?$', config, re.M)
+            if values != [expected]:
+                raise ValueError(f'{key} does not match release configuration')
     name = f'KikuMeet-v{version}.ipa'
     data = Path(path).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
@@ -75,9 +84,12 @@ def publish_ipa(path, bundle, output_dir):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('ipa'); parser.add_argument('bundle')
     parser.add_argument('--output-dir')
+    parser.add_argument('--version-config')
     a = parser.parse_args()
+    if a.version_config and not a.output_dir:
+        parser.error('--version-config requires --output-dir')
     if a.output_dir:
-        name = publish_ipa(a.ipa, a.bundle, a.output_dir)
+        name = publish_ipa(a.ipa, a.bundle, a.output_dir, a.version_config)
         if os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as outputs:
                 outputs.write(f'ipa={name}\n')

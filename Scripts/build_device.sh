@@ -28,4 +28,4 @@ ditto "$APP" "$STAGE/Payload/Asakai.app"
 # Always start with an empty archive, even when rebuilding the same version.
 OUTPUT="$STAGE/package.ipa"
 (cd "$STAGE" && /usr/bin/zip -q -r -y "$OUTPUT" Payload)
-python3 Scripts/validate_ipa.py "$OUTPUT" "$BUNDLE_ID" --output-dir out | tee -a out/device-validation.txt
+python3 Scripts/validate_ipa.py "$OUTPUT" "$BUNDLE_ID" --output-dir out --version-config Config/Base.xcconfig | tee -a out/device-validation.txt

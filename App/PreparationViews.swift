@@ -154,6 +154,11 @@ struct PreparationEditor: View {
             }
         }
         .onChange(of: assistant.live) { _, live in if !live { dismiss() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            // This editor can stay open under the settings navigation stack.
+            background = false
+            clear = false
+        }
         .interactiveDismissDisabled(draft != assistant.preparation || background != assistant.permission.background)
     }
 }

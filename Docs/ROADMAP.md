@@ -30,11 +30,11 @@
 | v0.2.3 (7) | develop 稳定性修复 | [代码提交](https://github.com/Xleia/KikuMeet/commit/d2ca0eadb0201c5667880145817006801a2ade9d) 修复诊断页、启动失败时丢失历史、状态判断、字幕索引及音频缓冲。详见[构建记录](BUILD_RECORD.md) |
 | v0.2.4 (8) | 已提交 develop，已构建，待真机验收 | [83f83ae](https://github.com/Xleia/KikuMeet/commit/83f83ae310aaa36aa17da8c1f02e65ed02f48e77) 包含定稿分类诊断、翻译重试与选句隔离、资源复查、临时字幕顺序保护、首页和双栏布局优化。[第 16 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52445998272)通过 |
 | v0.3.0 (9) | 已提交 develop，已构建，待真机验收 | [086ae2c](https://github.com/Xleia/KikuMeet/commit/086ae2c68dffc3d41600bd110c9989e19c55469d) 完成「我想说」、可选文字服务和分区布局。[第 18 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52471015099)通过，IPA 已复核 |
-| v0.3.1 (10) | 本地功能分支，未构建，未真机验收 | [会前准备、日语汇报、按场授权、术语匹配与智能回答](V031_DEVELOPMENT.md) |
-| v0.3.2 (11) | 本地功能分支，未构建，未真机验收 | [暂停续会、会议状态管理、原音源校验及可选后台采集](V032_DEVELOPMENT.md) |
-| v0.3.3 (12) | 本地功能分支，未构建，未真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
+| v0.3.1 (10) | 已整合到 develop，未构建，未真机验收 | [会前准备、日语汇报、按场授权、术语匹配与智能回答](V031_DEVELOPMENT.md) |
+| v0.3.2 (11) | 已整合到 develop，未构建，未真机验收 | [暂停续会、会议状态管理、原音源校验及可选后台采集](V032_DEVELOPMENT.md) |
+| v0.3.3 (12) | 已整合到 develop，未构建，未真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
 
-`main` 保持 v0.2.1。`develop` 仍为 [v0.3.0 (9)](V030_DEVELOPMENT.md)。v0.3.1、v0.3.2、v0.3.3 依次在本地分支上开发，均仅执行本地检查。本轮不启动工作流、不合并，USB 和后台的真机验收后置。按本次安排，待日后明确确认并合入 main 后再运行 full。
+`main` 保持 v0.2.1。`develop` 基于 [v0.3.0 (9)](V030_DEVELOPMENT.md) 整合 v0.3.1 至 v0.3.3，当前为 v0.3.3 (12)。本轮只做本地检查，不启动工作流。详见[跨版本审查与验收清单](V033_INTEGRATION_REVIEW.md)。
 
 详细实现见 [v0.2.1 开发记录](V021_DEVELOPMENT.md) 与 [v0.2.2 开发记录](V022_DEVELOPMENT.md)。
 
@@ -139,7 +139,7 @@
 
 ## 9. 开发、验证与发布流程
 
-本节为一般流程。v0.3.1 至 v0.3.3 的例外安排见第 2 节。本轮没有获得合并或启动工作流的授权。
+本轮范围限于整合到 `develop`。待确认构建时机后，按以下流程验证整合版本。
 
 1. main 仅保留已经确认的稳定版本；新功能在 develop 或从 develop 派生的功能分支实施。开始工作前核对最新提交，避免覆盖其他修改。
 2. 每个版本先确定范围和验收清单，修改源码与对应测试，更新版本号、开发文档；非敏感偏好可保存，会议文本和音频不默认持久化。

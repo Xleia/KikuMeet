@@ -224,6 +224,10 @@ struct Transcript: Sendable {
     }
     func matches(_ token: WorkToken) -> Bool { index(for: token) != nil }
     func row(for token: WorkToken) -> Segment? { index(for: token).map { segments[$0] } }
+    func rows(before id: UUID) -> ArraySlice<Segment>? {
+        guard let index = indexByID[id] else { return nil }
+        return segments[..<index]
+    }
     func row(id: UUID) -> Segment? { indexByID[id].map { segments[$0] } }
     mutating func complete(_ token: WorkToken, _ result: TranslationState) -> Bool {
         guard let index = index(for: token) else { return false }
@@ -244,7 +248,7 @@ struct InputIdentity: Equatable, Sendable {
 }
 struct RouteGuard: Sendable {
     let expected: InputIdentity
-    func permits(_ actual: InputIdentity?) -> Bool { actual == expected }
+    func permits(_ actual: InputIdentity?) -> Bool { !expected.uid.isEmpty && actual == expected }
     func permits(_ actual: [InputIdentity]) -> Bool { actual.count == 1 && permits(actual.first) }
 }
 

@@ -23,6 +23,10 @@ struct AssistantOptions: View {
         } header: { Text("本场 AI 授权") } footer: {
             Text("开始会议后可开启。修改条数会关闭字幕授权，需重新确认。自动模式会向已配置服务发送新识别的问题或请求。结束或进入后台时撤销授权。不会自动发言。")
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            confirmContext = false
+            confirmAutomatic = false
+        }
         .sheet(isPresented: $edit) { PreparationEditor(assistant: assistant, writer: writer, meeting: meeting) }
         .alert("允许本场附带定稿字幕？", isPresented: $confirmContext) {
             Button("仅本场允许") { assistant.setCaptions(true) }
@@ -74,18 +78,12 @@ struct AnswerPanel: View {
     @ObservedObject var assistant: MeetingAssistant
     @ObservedObject var writer: ExpressionModel
     @ObservedObject var meeting: MeetingModel
-    @State private var preview = false
-    @State private var retry = false
+    @State private var preview: AnswerPreview?
     @State private var history = false
     private var target: MeetingQuestion? { assistant.question }
-    private var request: ExpressionRequest? {
-        assistant.answerRequest(style: writer.style, transcript: meeting.transcript)
-    }
     private func generate() {
         if writer.config.enabled {
-            retry = assistant.answer != nil
-            if !assistant.pinned { assistant.togglePin() }
-            preview = true
+            preview = assistant.previewAnswer(writer: writer, transcript: meeting.transcript)
         } else {
             assistant.generateAnswer(writer: writer, transcript: meeting.transcript)
         }
@@ -139,7 +137,10 @@ struct AnswerPanel: View {
                 Button("关闭本场自动回答") { assistant.setAutomatic(false, writer: writer) }
             }
         }.padding(16).background(surface, in: RoundedRectangle(cornerRadius: 16))
-        .onChange(of: target) { _, _ in preview = false }
+        .onChange(of: target) { _, _ in preview = nil }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            preview = nil
+        }
         .sheet(isPresented: $history) {
             NavigationStack {
                 List {
@@ -151,25 +152,26 @@ struct AnswerPanel: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { history = false } } }
             }
         }
-        .sheet(isPresented: $preview) {
+        .sheet(item: $preview) { shown in
             NavigationStack {
                 ScrollView {
-                    if let request, let target {
-                        VStack(alignment: .leading, spacing: 14) {
-                            RequestSummary(request: request, endpoint: writer.config.endpoint)
-                            Text("本次发送的问题").font(.headline)
-                            Text(target.text)
-                            Text("立场 · " + assistant.stance.rawValue)
-                            if !request.input.isEmpty { Text("补充 · " + request.input) }
-                            if !request.context.preparation.isEmpty { Text(request.context.preparation) }
-                            Button("确认仅本次生成") {
-                                assistant.generateAnswer(writer: writer, transcript: meeting.transcript, retry: retry)
-                                preview = false
-                            }.buttonStyle(.borderedProminent)
-                        }.padding()
-                    } else { Text("问题已修改，请重新选择。") }
+                    let request = shown.request
+                    VStack(alignment: .leading, spacing: 14) {
+                        RequestSummary(request: request, endpoint: shown.endpoint)
+                        Text("本次发送的问题").font(.headline)
+                        Text(shown.question.text)
+                        if case .answer(let stance, _) = request.purpose {
+                            Text("立场 · " + stance.rawValue)
+                        }
+                        if !request.input.isEmpty { Text("补充 · " + request.input) }
+                        if !request.context.preparation.isEmpty { Text(request.context.preparation) }
+                        Button("确认仅本次生成") {
+                            assistant.generateAnswer(writer: writer, transcript: meeting.transcript, confirming: shown)
+                            preview = nil
+                        }.buttonStyle(.borderedProminent)
+                    }.padding()
                 }.navigationTitle("确认发送内容").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { preview = false } } }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { preview = nil } } }
             }
         }
     }

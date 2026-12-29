@@ -1,6 +1,18 @@
 import Foundation
 import Combine
 
+// A manual confirmation is valid only for the question, fields and destination shown.
+struct AnswerPreview: Identifiable {
+    let id = UUID()
+    let question: MeetingQuestion
+    let request: ExpressionRequest
+    let endpoint: String
+    let serviceRevision: UUID
+    let approvalRevision: UUID
+    let speed: ExpressionSpeed
+    let retry: Bool
+}
+
 // Meeting-local information never belongs in ExpressionLog, diagnostics or UserDefaults.
 @MainActor final class MeetingAssistant: ObservableObject {
     @Published private(set) var preparation = MeetingPreparation()
@@ -37,6 +49,8 @@ import Combine
     private let services: ExpressionServices
     private var reportTask: Task<Void,Never>?
     private var answerTask: Task<Void,Never>?
+    private var approvalRevision = UUID()
+    private var answerCaptions: [String]?
     private var lastDetected: MeetingQuestion?
     private weak var automaticWriter: ExpressionModel?
     private var authorizedRevision: UUID?
@@ -46,7 +60,7 @@ import Combine
         self.services = services
         self.defaults = defaults
         let n = defaults.integer(forKey: "meeting.count")
-        count = GenerationContext.counts.contains(n) ? n : 5
+        count = GenerationContext.validCount(n)
         preference = defaults.string(forKey: "meeting.preference") ?? ""
         useBuiltIns = defaults.bool(forKey: "meeting.builtIns")
     }
@@ -86,6 +100,7 @@ import Combine
         resetQuestion()
     }
     func revoke(keepingAnswer: Bool = false) {
+        approvalRevision = UUID()
         permission = MeetingPermission()
         automaticWriter = nil
         authorizedRevision = nil
@@ -132,6 +147,8 @@ import Combine
     @discardableResult
     func generateReport(writer: ExpressionModel, rephrase: Bool = false) -> Task<Void,Never>? {
         guard !reporting, !preparation.topics.isEmpty, preparation.valid else { return nil }
+        if rephrase && (!writer.config.enabled || report == nil) { return nil }
+        let revision = writer.serviceRevision
         let request = reportRequest(style: writer.style, rephrase: rephrase)
         let topics = preparation.topics, settings = writer.config, speed = writer.speed, service = services
         reportMessage = nil
@@ -141,6 +158,7 @@ import Combine
                 if !Task.isCancelled { self?.reporting = false; self?.reportTask = nil }
             }
             do {
+                guard writer.serviceRevision == revision else { return }
                 var warning: String?
                 if settings.enabled {
                     do {
@@ -148,10 +166,12 @@ import Combine
                         let output = try await service.limited(request, config: settings, speed: speed)
                         let result = try ReportDraft(topics: topics, output: output, local: false)
                         try Task.checkCancellation()
+                        guard writer.serviceRevision == revision else { return }
                         self?.report = result
                         return
                     } catch {
-                        guard settings.fallback, (error as? ExpressionFailure) != .clarify else { throw error }
+                        guard !rephrase, settings.fallback, (error as? ExpressionFailure) != .clarify else { throw error }
+                        guard writer.serviceRevision == revision else { return }
                         warning = (error as? ExpressionFailure ?? .network).localizedDescription
                     }
                 }
@@ -163,10 +183,11 @@ import Combine
                     parts.append(line.components(separatedBy: .newlines).joined(separator: " "))
                 }
                 let local = try ReportDraft(topics: topics, output: parts.joined(separator: "\n"), local: true)
+                guard writer.serviceRevision == revision else { return }
                 self?.report = local
                 self?.reportMessage = (warning ?? "") + "使用本地逐项翻译，请核对表达。"
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, writer.serviceRevision == revision else { return }
                 self?.reportMessage = (error as? ExpressionFailure ?? .resource).localizedDescription
                     + (self?.report == nil ? "" : "保留上一版汇报。")
             }
@@ -181,6 +202,8 @@ import Combine
         answering = false
     }
     func invalidateAnswer() {
+        approvalRevision = UUID()
+        answerCaptions = nil
         cancelAnswer()
         answer = nil
         answerMessage = nil
@@ -215,38 +238,65 @@ import Combine
     // Called only after an accepted final, never after a translation update or provisional text.
     func received(_ transcript: Transcript, allowAutomatic: Bool = true) {
         guard live else { return }
-        if let question, !question.matches(transcript.row(id: question.id)) { resetQuestion() }
+        let lostSelection = question.map { !$0.matches(transcript.row(id: $0.id)) } ?? false
+        let lostPin = pinned && lostSelection
+        if lostSelection { resetQuestion() }
+        if let question, let answerCaptions, let prior = transcript.rows(before: question.id),
+           !prior.suffix(GenerationContext.validCount(count)).elementsEqual(answerCaptions, by: { $0.japanese == $1 }) {
+            invalidateAnswer()
+            answerMessage = "引用的定稿已更新，请重新生成。"
+        }
         if let lastDetected, !lastDetected.matches(transcript.row(id: lastDetected.id)) { self.lastDetected = nil }
         guard let row = transcript.segments.last, ReplyPolicy.classify(row.japanese) != .statement else { return }
         let latest = MeetingQuestion(row)
-        guard latest != lastDetected else { return }
+        guard latest != lastDetected else {
+            if lostSelection { question = latest }
+            return
+        }
         lastDetected = latest
         guard !pinned else { return }
         resetQuestion()
         question = latest
-        if allowAutomatic, permission.automatic, let writer = automaticWriter, writer.serviceRevision == authorizedRevision {
+        if !lostPin, allowAutomatic, permission.automatic, let writer = automaticWriter, writer.serviceRevision == authorizedRevision {
             generateAnswer(writer: writer, transcript: transcript)
         }
     }
     func answerRequest(style: SpeechStyle, transcript: Transcript) -> ExpressionRequest? {
         guard let question, question.matches(transcript.row(id: question.id)), supplement.count <= 300 else { return nil }
-        let rows = transcript.segments
-        let index: Int? = rows.last?.id == question.id ? rows.endIndex - 1 : rows.firstIndex(where: { $0.id == question.id })
-        guard let index else { return nil }
-        let info = context(question.text + "\n" + supplement, rows: rows[..<index],
+        guard let rows = transcript.rows(before: question.id) else { return nil }
+        let info = context(question.text + "\n" + supplement, rows: rows,
                            grants: live ? permission : MeetingPermission(), source: preparation)
         return ExpressionRequest(input: supplement, style: style, previous: nil, edit: nil,
                                  purpose: .answer(stance, question.text), context: info)
     }
 
+    func previewAnswer(writer: ExpressionModel, transcript: Transcript) -> AnswerPreview? {
+        guard writer.config.enabled, !answering, let question,
+              let request = answerRequest(style: writer.style, transcript: transcript) else { return nil }
+        pinned = true
+        return AnswerPreview(question: question, request: request, endpoint: writer.config.endpoint,
+                             serviceRevision: writer.serviceRevision, approvalRevision: approvalRevision,
+                             speed: writer.speed, retry: answer != nil)
+    }
+
     @discardableResult
-    func generateAnswer(writer: ExpressionModel, transcript: Transcript, retry: Bool = false) -> Task<Void,Never>? {
+    func generateAnswer(writer: ExpressionModel, transcript: Transcript,
+                        confirming preview: AnswerPreview? = nil) -> Task<Void,Never>? {
         guard !answering, let question, let request = answerRequest(style: writer.style, transcript: transcript) else { return nil }
+        if let preview {
+            guard pinned, preview.question == question, preview.request == request,
+                  preview.serviceRevision == writer.serviceRevision, preview.speed == writer.speed,
+                  preview.approvalRevision == approvalRevision, writer.config.enabled else {
+                answerMessage = "问题、上下文或授权已变化，未发送。请重新预览。"
+                return nil
+            }
+        }
         let settings = writer.config, speed = writer.speed, revision = writer.serviceRevision, service = services
         let fallback = ReplyPolicy.fallback(for: question.text).first { $0.kind == stance.local }
         let safe = fallback?.japanese ?? "現時点では、まだ確認が必要です。"
         invalidateAnswer()
-        if !retry, let hit = cache.first(where: { $0.0 == request && $0.1 == speed && $0.2 == revision }) {
+        if settings.enabled && permission.captions { answerCaptions = request.context.captions }
+        if preview?.retry != true, let hit = cache.first(where: { $0.0 == request && $0.1 == speed && $0.2 == revision }) {
             answer = hit.3
             answerMessage = "已复用本场回答"
             return nil
@@ -263,6 +313,7 @@ import Combine
             }
             do {
                 try Task.checkCancellation()
+                guard writer.serviceRevision == revision else { return }
                 let output = try await service.limited(request, config: settings, speed: speed)
                 guard !Task.isCancelled, let self, self.question == question,
                       writer.serviceRevision == revision else { return }
@@ -272,7 +323,7 @@ import Combine
                 self.answer = output
                 self.answerMessage = "AI 建议 · 请核实后照读"
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, writer.serviceRevision == revision else { return }
                 let failure = error as? ExpressionFailure ?? .network
                 self?.answerMessage = failure.localizedDescription
                 if settings.fallback, failure != .clarify {

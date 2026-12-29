@@ -1,6 +1,6 @@
 # KikuMeet 代码导读与架构
 
-本文对应功能分支的 [v0.3.3 (12)](../Config/Base.xcconfig)。App 与 SwiftPM 直接编译同一份 Core 源码。v0.2.2 引入的横屏布局、字幕语言、诊断和自定义术语见[上一版说明](V022_DEVELOPMENT.md)。
+本文对应 `develop` 的 [v0.3.3 (12)](../Config/Base.xcconfig)。App 与 SwiftPM 直接编译同一份 Core 源码。v0.2.2 引入的横屏布局、字幕语言、诊断和自定义术语见[上一版说明](V022_DEVELOPMENT.md)。
 
 ## 从哪里读起
 
@@ -66,7 +66,9 @@ running / paused → 确认结束 → stopping → idle（临时回看）
 
 ## v0.3.1 会前准备与回答
 
-[MeetingAssistant](../App/MeetingAssistant.swift) 由主会议模型持有。会前内容、汇报、提问锁定和回答任务独立于「我想说」。启动失败保留草稿，成功后沿用本次准备。结束后销毁准备和授权，字幕仍能回看。后台和服务配置变化撤销本场 AI 授权。语言资源检查不会向中转发送探测请求。
+[MeetingModel](../App/MeetingModel.swift) 持有 [MeetingAssistant](../App/MeetingAssistant.swift) 和 [ExpressionModel](../App/ExpressionModel.swift)，在结束和进入后台时同步取消未完成的表达任务。会前内容、汇报、提问锁定和回答任务独立于「我想说」。启动失败保留草稿，成功后沿用本次准备。结束后销毁准备和授权，字幕仍能回看。后台和服务配置变化撤销本场 AI 授权。语言资源检查不会向中转发送探测请求。
+
+手动智能回答在预览时固定发送内容，确认时重新核对问题、引用定稿、服务配置、生成档位和授权。引用的前文被修订时，取消进行中的回答并清除过期结果。问题之后新增的定稿不进入该问题的上下文。
 
 [MeetingPreparation](../Core/MeetingPreparation.swift) 过滤空值。汇报按已填写的进度项顺序返回等量日语行，仅填写背景时以背景为正文。汇报请求不读取字幕，重新措辞才带旧稿。生成失败时不发布部分结果。若服务返回信息冲突标记，会提示补充，不以本地译文覆盖。
 

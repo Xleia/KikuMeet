@@ -98,6 +98,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
     private var observers: [NSObjectProtocol] = []
 
     nonisolated private static func identity(_ port: AVAudioSessionPortDescription) -> InputIdentity? {
+        guard !port.uid.isEmpty else { return nil }
         switch port.portType {
         case .builtInMic: return .init(uid: port.uid, kind: .microphone)
         case .usbAudio: return .init(uid: port.uid, kind: .external)

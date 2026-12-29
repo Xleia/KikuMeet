@@ -126,6 +126,14 @@ enum RelayPayload {
         return try JSONSerialization.data(withJSONObject: body)
     }
 
+    static func checkConflict(_ text: String) throws {
+        for line in text.split(whereSeparator: { $0.isNewline }) {
+            if ["要確認", "要確認。"].contains(line.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                throw ExpressionFailure.clarify
+            }
+        }
+    }
+
     static func decode(_ data: Data, api: WireAPI) throws -> String {
         typealias Object = [String:Any]
         guard let json = try? JSONSerialization.jsonObject(with: data) as? Object else { throw ExpressionFailure.invalid }
@@ -135,8 +143,13 @@ enum RelayPayload {
                   let message = output.first(where: { $0["type"] as? String == "message" }),
                   (message["status"] as? String ?? "completed") == "completed",
                   let parts = message["content"] as? [Object],
-                  parts.allSatisfy({ $0["type"] as? String == "output_text" }) else { throw ExpressionFailure.invalid }
-            raw = parts.compactMap { $0["text"] as? String }.joined()
+                  !parts.isEmpty else { throw ExpressionFailure.invalid }
+            raw = try parts.map { part -> String in
+                guard part["type"] as? String == "output_text", let text = part["text"] as? String else {
+                    throw ExpressionFailure.invalid
+                }
+                return text
+            }.joined()
         } else {
             guard let first = (json["choices"] as? [Object])?.first, first["finish_reason"] as? String == "stop",
                   let message = first["message"] as? Object, message["refusal"] as? String == nil,
@@ -144,7 +157,7 @@ enum RelayPayload {
             raw = text
         }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if ["要確認", "要確認。"].contains(text) { throw ExpressionFailure.clarify }
+        try checkConflict(text)
         guard text.count <= 1800, let end = text.last, "。！？!?」".contains(end),
               !text.contains("<think"), !text.contains("~~~"), !text.contains("```"), !text.contains("**"),
               text.unicodeScalars.contains(where: { (0x3041...0x30ff).contains($0.value) }) else {
