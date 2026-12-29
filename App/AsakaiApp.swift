@@ -32,7 +32,7 @@ private enum CaptionLanguage: String, CaseIterable, Hashable {
     var showsChinese: Bool { self != .japanese }
 }
 private enum Tool: String, Identifiable {
-    case quick, resources, history, glossary, meter, demo, diagnostics, ai, phrases
+    case quick, resources, history, glossary, meter, demo, diagnostics, ai, phrases, preparation, report
     var id: String { rawValue }
 }
 private func clockText(_ seconds: TimeInterval) -> String {
@@ -73,6 +73,11 @@ private struct SizePicker: View {
 }
 struct MeetingView: View {
     @ObservedObject var model: MeetingModel
+    @ObservedObject private var assistant: MeetingAssistant
+    init(model: MeetingModel) {
+        self.model = model
+        self.assistant = model.assistant
+    }
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @StateObject private var writer = ExpressionModel()
@@ -109,10 +114,6 @@ struct MeetingView: View {
     private var active: Bool { model.phase != .idle }
     private var hasHistory: Bool { !model.transcript.segments.isEmpty }
     private var canStart: Bool { model.canStart }
-    private var resourceLabel: String {
-        if model.checkingResources || model.preparingTranslation { return "正在准备／检查资源" }
-        return model.languageReady ? "资源已就绪" : "语言资源待准备"
-    }
     private var startHint: String {
         if model.checkingResources || model.preparingTranslation { return "正在准备资源…" }
         if !model.speechStatus.isReady { return "请先准备日语识别资源" }
@@ -143,6 +144,7 @@ struct MeetingView: View {
         .onChange(of: model.phase) { _, phase in
             UIApplication.shared.isIdleTimerDisabled = scenePhase == .active && (phase == .running || reading)
             if phase == .running { page = .meeting }
+            if phase == .stopping || phase == .idle { writer.cancel() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -155,6 +157,13 @@ struct MeetingView: View {
                 model.background(); tool = nil; confirmStart = false; confirmClear = false
             }
         }
+        .onChange(of: assistant.count) { _, _ in writer.cancel() }
+        .onChange(of: assistant.preference) { _, _ in writer.cancel() }
+        .onChange(of: assistant.useBuiltIns) { _, _ in writer.cancel() }
+        .onChange(of: writer.serviceRevision) { _, _ in assistant.revoke() }
+        .onChange(of: customGlossary) { _, _ in assistant.invalidateAnswer(); writer.cancel() }
+        .onChange(of: writer.style) { _, _ in assistant.invalidateAnswer() }
+        .onChange(of: writer.speed) { _, _ in assistant.invalidateAnswer() }
         .onChange(of: model.meetingID) { _, _ in
             follow.reset(); tone = .confirm; writer.reset(); reading = false; expanded = false
         }
@@ -184,7 +193,7 @@ struct MeetingView: View {
         .alert("清空本场字幕？", isPresented: $confirmClear) {
             Button("取消", role: .cancel) {}
             Button("停止并清空", role: .destructive) { model.clear() }
-        } message: { Text("删除本场字幕、回答、草稿和生成记录。保留收藏。") }
+        } message: { Text("删除本场字幕、回答、会前准备、汇报、草稿和生成记录。保留收藏。") }
     }
     private func requestStart() {
         guard canStart else { return }
@@ -204,20 +213,6 @@ struct MeetingView: View {
                 .background(Color(red: 0.77, green: 0.17, blue: 0.21), in: Capsule())
         }.buttonStyle(.plain).layoutPriority(2)
             .disabled(model.phase == .idle || model.phase == .stopping)
-    }
-    private var resourceButton: some View {
-        Button { tool = .resources } label: {
-            HStack(spacing: 9) {
-                Image(systemName: model.languageReady ? "checkmark.circle.fill" : "exclamationmark.circle")
-                Text(resourceLabel).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 0)
-                if model.languageReady { Text("日语 → 简中").font(.footnote) }
-                Image(systemName: "chevron.right").font(.caption.bold())
-            }
-            .padding(.horizontal, 14).padding(.vertical, 13).frame(minHeight: 48)
-            .foregroundStyle(model.languageReady ? accent : Color.primary)
-            .background((model.languageReady ? accent : Color.orange).opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(.plain).accessibilityHint("查看语言资源和麦克风权限")
     }
     private var startControls: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -253,19 +248,18 @@ struct MeetingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    Image(systemName: "waveform").font(.title2.bold()).foregroundStyle(.white)
-                        .frame(width: 44, height: 44).background(brand, in: RoundedRectangle(cornerRadius: 14))
+                    Image(systemName: "waveform").font(.title.bold()).foregroundStyle(accent)
+                        .frame(width: 36, height: 44)
                         .accessibilityHidden(true)
-                    Text("KikuMeet").font(.title.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                    Text("KikuMeet").font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.65)
                     Spacer()
-                    Button { tool = .quick } label: {
-                        Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 44, height: 44)
+                    Button { page = .settings } label: {
+                        Image(systemName: "gearshape").font(.title3).frame(width: 44, height: 44)
                             .foregroundStyle(.primary).background(surface, in: Circle())
-                    }.accessibilityLabel("快捷设置")
+                    }.accessibilityLabel("设置")
                 }.padding(.bottom, 6)
                 Text("会议准备").font(.largeTitle.bold())
                 sourceSummary
-                resourceButton
                 if active {
                     HStack {
                         Text(model.phase.rawValue); Spacer()
@@ -273,8 +267,10 @@ struct MeetingView: View {
                         stopButton
                     }.panel()
                 }
-                Text("实时字幕").font(.headline).padding(.top, 6)
-                speedControls.panel()
+                PreparationCard(assistant: assistant, edit: { tool = .preparation }, openReport: { tool = .report })
+                    .disabled(model.phase == .preparing || model.phase == .stopping)
+                ResourceSummary(meeting: model, writer: writer, resources: { tool = .resources }, ai: { tool = .ai })
+                    .id(tool?.rawValue ?? "home")
                 if !active { startControls }
                 if let error = model.errorMessage { Text(error).font(.footnote).foregroundStyle(.orange) }
             }.padding(18).frame(maxWidth: 620).frame(maxWidth: .infinity)
@@ -291,7 +287,10 @@ struct MeetingView: View {
                     Image(systemName: model.kind == .external ? "cable.connector" : "mic.fill")
                         .font(.title2).frame(width: 42, height: 44).background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(model.kind.rawValue + " ﹀").font(.headline)
+                        HStack(spacing: 4) {
+                            Text(model.kind.rawValue).font(.headline)
+                            Image(systemName: "chevron.down").font(.caption2.bold())
+                        }
                         Text(sourceDetail).font(.caption).lineLimit(2)
                     }
                 }
@@ -365,6 +364,12 @@ struct MeetingView: View {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 Text(clockText(model.elapsed)).font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
             }.layoutPriority(1)
+            if wide && showReplies && assistant.question != nil && !softKeyboard {
+                Button { tool = .phrases } label: {
+                    Image(systemName: assistant.answer == nil ? "questionmark.bubble" : "bubble.left.and.text.bubble.right.fill")
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel("回答当前问题")
+            }
             meetingTools
             if active { stopButton }
             else {
@@ -382,14 +387,21 @@ struct MeetingView: View {
     }
     private var meetingTools: some View {
         Menu {
-            Button("字幕和照读设置") { tool = .quick }
+            Button("会前准备") { tool = .preparation }
+            if !assistant.preparation.topics.isEmpty { Button("日语汇报") { tool = .report } }
+            Button("本场 AI 授权与显示设置") { tool = .quick }
             Button("全部历史字幕") { tool = .history }
-            Button("本地回答与术语") { tool = .phrases }
+            Button("智能回答与术语") { tool = .phrases }
             Button("AI 服务") { tool = .ai }
             Button("停止并清空本场", role: .destructive) { confirmClear = true }
-                .disabled(!hasHistory && !active && !writer.hasWork)
+                .disabled(!hasHistory && !active && !writer.hasWork && assistant.preparation.fields.isEmpty)
         } label: {
             Text("Aa").font(.headline).frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if showReplies && assistant.question != nil {
+                        Image(systemName: "questionmark.bubble.fill").font(.caption2)
+                    }
+                }
         }.accessibilityLabel("显示与会议工具")
     }
 
@@ -415,7 +427,9 @@ struct MeetingView: View {
                     separator(wide: side, length: free)
                         .frame(width: side ? bar : nil, height: side ? nil : bar)
                         .clipped().allowsHitTesting(bar > 0).accessibilityHidden(bar == 0)
-                    ExpressionPanel(writer: writer, typing: typing, expanded: $expanded, reading: $reading,
+                    ExpressionPanel(writer: writer, context: {
+                        assistant.expressionContext(writer.input, transcript: model.transcript)
+                    }, typing: typing, expanded: $expanded, reading: $reading,
                                     openSettings: { tool = .ai }, openPhrases: { tool = .phrases })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(surface)
@@ -609,7 +623,10 @@ struct MeetingView: View {
     @ViewBuilder private var writingSettings: some View {
         Section("我想说") {
             NavigationLink("AI 服务与本地翻译") { ExpressionSettings(writer: writer) }
+            NavigationLink("个人表达偏好") { PersonalExpressionSettings(assistant: assistant) }
+            Toggle("AI 使用匹配的内置术语", isOn: $assistant.useBuiltIns)
         }
+        AssistantOptions(assistant: assistant, writer: writer, meeting: model)
         ReadingSettings()
         Section("会议分区") {
             SizePicker(title: "历史字幕字号", value: $historySize)
@@ -651,11 +668,11 @@ struct MeetingView: View {
                     Button("模拟演示") { tool = .demo }.disabled(model.busy)
                     Button("性能诊断") { tool = .diagnostics }
                     Button("本场全部历史") { tool = .history }
-                    Button("停止并清空本场字幕", role: .destructive) { confirmClear = true }.disabled(!hasHistory && !active && !writer.hasWork)
+                    Button("停止并清空本场字幕", role: .destructive) { confirmClear = true }.disabled(!hasHistory && !active && !writer.hasWork && assistant.preparation.fields.isEmpty)
                 }
                 Section("关于") {
                     LabeledContent("软件", value: appName); LabeledContent("版本", value: model.version)
-                    Text("本场字幕仅保存在内存，不自动写文件或上传。完全退出 App 后不保证保留。").font(.footnote).foregroundStyle(.secondary)
+                    Text("字幕仅在内存中保留。仅在确认发送问题或开启本场 AI 授权后才会外发所选内容。").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("设置")
         }
@@ -679,11 +696,16 @@ struct MeetingView: View {
                     SizedCaption(text: "大家早上好。", level: zhSize)
                 }
             }.navigationTitle("快捷设置").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { tool = nil } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { if active { stopButton } }
+                    ToolbarItem(placement: .confirmationAction) { Button("完成") { tool = nil } }
+                }
         }.presentationDetents([.large]).presentationDragIndicator(.visible)
     }
     @ViewBuilder private func toolView(_ item: Tool) -> some View {
         switch item {
+        case .preparation: PreparationEditor(assistant: assistant, writer: writer, meeting: model)
+        case .report: MeetingReportView(assistant: assistant, writer: writer, meeting: model)
         case .ai:
             NavigationStack {
                 ExpressionSettings(writer: writer).toolbar {
@@ -693,12 +715,13 @@ struct MeetingView: View {
         case .phrases:
             NavigationStack {
                 ScrollView {
+                    AnswerPanel(assistant: assistant, writer: writer, meeting: model)
                     if showReplies { replies }
                     if showTerms { terms }
                     Text("可在快捷设置中调整回答建议和 IT 术语提示。术语只在匹配当前字幕时显示。")
                         .font(.footnote).foregroundStyle(.secondary).padding()
                 }
-                .navigationTitle("本地回答与术语").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("智能回答与术语").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("关闭") { tool = nil } }
                     ToolbarItem(placement: .confirmationAction) { if active { stopButton } }
@@ -947,6 +970,7 @@ struct DiagnosticsView: View {
         NavigationStack {
             List {
                 Section("资源与权限") {
+                    LabeledContent("版本与构建号", value: model.diagnosticVersion)
                     LabeledContent("识别", value: model.speechStatus.label)
                     LabeledContent("翻译", value: model.translationStatus.label)
                     LabeledContent("生成", value: model.modelStatus.label)
@@ -1028,7 +1052,8 @@ private struct GlossaryView: View {
     private var custom: [GlossaryEntry] { ITGlossary.decode(data) }
     private func matching(_ items: [GlossaryEntry]) -> [GlossaryEntry] {
         items.filter { query.isEmpty || $0.term.localizedCaseInsensitiveContains(query) ||
-            $0.reading.localizedCaseInsensitiveContains(query) || $0.meaning.localizedCaseInsensitiveContains(query) }
+            $0.reading.localizedCaseInsensitiveContains(query) || $0.meaning.localizedCaseInsensitiveContains(query) ||
+            ($0.aliases ?? "").localizedCaseInsensitiveContains(query) }
     }
     private func store(_ entries: [GlossaryEntry]) -> String? {
         guard let encoded = ITGlossary.encode(entries) else { return "保存失败，请重试。" }
@@ -1049,6 +1074,8 @@ private struct GlossaryView: View {
             Text(entry.term).font(.headline).foregroundStyle(.primary)
             if !entry.reading.isEmpty { Text(entry.reading).font(.caption).foregroundStyle(.secondary) }
             Text(entry.meaning).foregroundStyle(.primary)
+            if !entry.synonyms.isEmpty { Text(entry.synonyms.joined(separator: "、")).font(.caption) }
+            if entry.allowGeneration == true { Label("允许匹配后发送", systemImage: "checkmark.shield").font(.caption).foregroundStyle(accent) }
         }
     }
     var body: some View {
@@ -1076,7 +1103,7 @@ private struct GlossaryView: View {
                     }
                 }
                 Section {
-                    Text("点击内置术语可添加自定义释义。同名自定义词条优先，删除后恢复内置释义。术语仅供本地释义提示，不改变原始识别或正式译文，不训练 Apple 语音模型。只添加获准保存的通用词汇；不要输入客户机密。").font(.footnote)
+                    Text("点击内置术语可添加自定义释义。同名自定义词条优先，删除后恢复内置释义。字幕提示与 AI 生成独立设置。启用生成后，仅匹配的词条、读音及释义会随生成请求外发。只添加获准保存的通用词汇；不要输入客户机密。").font(.footnote)
                 }
             }.navigationTitle("IT 术语词库")
                 .searchable(text: $query, prompt: "日语／假名／中文")
@@ -1099,12 +1126,18 @@ private struct GlossaryEditor: View {
     @State private var term: String
     @State private var reading: String
     @State private var meaning: String
+    @State private var aliases: String
+    @State private var showHint: Bool
+    @State private var forGeneration: Bool
     @State private var error: String?
     let onSave: (GlossaryEntry) -> String?
     init(draft: GlossaryDraft, onSave: @escaping (GlossaryEntry) -> String?) {
         _term = State(initialValue: draft.entry.term)
         _reading = State(initialValue: draft.entry.reading)
         _meaning = State(initialValue: draft.entry.meaning)
+        _aliases = State(initialValue: draft.entry.aliases ?? "")
+        _showHint = State(initialValue: draft.entry.showInCaptions ?? true)
+        _forGeneration = State(initialValue: draft.entry.allowGeneration ?? false)
         self.onSave = onSave
     }
     var body: some View {
@@ -1113,15 +1146,20 @@ private struct GlossaryEditor: View {
                 TextField("日语术语", text: $term)
                 TextField("假名（可选）", text: $reading)
                 TextField("中文释义", text: $meaning, axis: .vertical)
+                TextField("中日同义词，用逗号分隔", text: $aliases, axis: .vertical)
+                Toggle("字幕释义提示", isOn: $showHint)
+                Toggle("允许 AI 生成时发送匹配词条", isOn: $forGeneration)
+                Text("命中原词、读音、中文释义或同义词时发送日语、读音和中文释义。只添加允许使用的通用术语。").font(.footnote)
                 if let error { Text(error).foregroundStyle(.orange).font(.caption) }
             }.navigationTitle("术语编辑").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") {
-                            error = onSave(.init(term: term, reading: reading, meaning: meaning))
+                            error = onSave(.init(term: term, reading: reading, meaning: meaning, aliases: aliases,
+                                                 showInCaptions: showHint, allowGeneration: forGeneration))
                             if error == nil { dismiss() }
-                        }.disabled(ITGlossary.normalized(.init(term: term, reading: reading, meaning: meaning)) == nil)
+                        }.disabled(aliases.count > 240 || ITGlossary.normalized(.init(term: term, reading: reading, meaning: meaning)) == nil)
                     }
                 }
         }

@@ -15,6 +15,16 @@
 			isa = PBXBuildFile;
 			fileRef = F3DEF5EC11054AC842ABCCE9;
 		};
+		8BEFC4FC8A0D638EC78A90F3 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "MeetingPreparation.swift";
+			sourceTree = "<group>";
+		};
+		3BB3CC623CF48980050922D6 = {
+			isa = PBXBuildFile;
+			fileRef = 8BEFC4FC8A0D638EC78A90F3;
+		};
 		7D4034BA0F402AE42C761463 = {
 			isa = PBXFileReference;
 			lastKnownFileType = "sourcecode.swift";
@@ -39,11 +49,22 @@
 			isa = PBXGroup;
 			children = (
 				F3DEF5EC11054AC842ABCCE9,
+				8BEFC4FC8A0D638EC78A90F3,
 				7D4034BA0F402AE42C761463,
 				E0A2BC9A380A1E847474DCCA,
 			);
 			path = Core;
 			sourceTree = "<group>";
+		};
+		AF3E8199424E73AA09D5D44E = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "AnswerViews.swift";
+			sourceTree = "<group>";
+		};
+		5CFCA17409B2B3D155900607 = {
+			isa = PBXBuildFile;
+			fileRef = AF3E8199424E73AA09D5D44E;
 		};
 		077EE354FD1C772CAC814655 = {
 			isa = PBXFileReference;
@@ -115,6 +136,16 @@
 			isa = PBXBuildFile;
 			fileRef = 9B5239768BB49741BB6BAC65;
 		};
+		C5AA94A96B1771CA3C924ECE = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "MeetingAssistant.swift";
+			sourceTree = "<group>";
+		};
+		F963926B85921D47BD6C7024 = {
+			isa = PBXBuildFile;
+			fileRef = C5AA94A96B1771CA3C924ECE;
+		};
 		D3D524D52869DEAA7E3E2D3E = {
 			isa = PBXFileReference;
 			lastKnownFileType = "sourcecode.swift";
@@ -124,6 +155,16 @@
 		ED1181476730F54BB013FA2B = {
 			isa = PBXBuildFile;
 			fileRef = D3D524D52869DEAA7E3E2D3E;
+		};
+		81229B033F8591857E867F0A = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "PreparationViews.swift";
+			sourceTree = "<group>";
+		};
+		0D2DBC00D12432A74F393D85 = {
+			isa = PBXBuildFile;
+			fileRef = 81229B033F8591857E867F0A;
 		};
 		BB114F7FA009123B5A974C92 = {
 			isa = PBXFileReference;
@@ -138,6 +179,7 @@
 		11E5A6D79D94AC6BFC453BF7 = {
 			isa = PBXGroup;
 			children = (
+				AF3E8199424E73AA09D5D44E,
 				077EE354FD1C772CAC814655,
 				FF60213DDA5E8C5A5343C3C0,
 				3FE57345F7060C5998DE97CC,
@@ -145,7 +187,9 @@
 				C9129CE3BE88E67759F5A4FE,
 				866B4B446C680F4450B7C2DF,
 				9B5239768BB49741BB6BAC65,
+				C5AA94A96B1771CA3C924ECE,
 				D3D524D52869DEAA7E3E2D3E,
+				81229B033F8591857E867F0A,
 				BB114F7FA009123B5A974C92,
 			);
 			path = App;
@@ -191,6 +235,26 @@
 			isa = PBXBuildFile;
 			fileRef = 0B1E0FC188D3190B232EAB32;
 		};
+		49AEDA4249A1E4241E4F4CDA = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "MeetingAssistantTests.swift";
+			sourceTree = "<group>";
+		};
+		6FC467C4869FA8DBF44ACA4E = {
+			isa = PBXBuildFile;
+			fileRef = 49AEDA4249A1E4241E4F4CDA;
+		};
+		ABBCB92314DD124D88D160B9 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "PreparationTests.swift";
+			sourceTree = "<group>";
+		};
+		FEBDCCC648B501A03CB4A84E = {
+			isa = PBXBuildFile;
+			fileRef = ABBCB92314DD124D88D160B9;
+		};
 		F6FB9658C87709AAFF74B8AA = {
 			isa = PBXGroup;
 			children = (
@@ -198,6 +262,8 @@
 				2DA59AB0CE07D550BAE8C32C,
 				C6738DB69534741268B775DC,
 				0B1E0FC188D3190B232EAB32,
+				49AEDA4249A1E4241E4F4CDA,
+				ABBCB92314DD124D88D160B9,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -387,8 +453,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				F7CFB62194930AB8648D2C08,
+				3BB3CC623CF48980050922D6,
 				1C56E4E7DF6D008A15CA07C8,
 				4D431380E54F7AB69613A8BC,
+				5CFCA17409B2B3D155900607,
 				F75BE75D06D344B736827F85,
 				ED64906A9312DA2CDDDBA1F4,
 				EEE4C5A70B59AB720A05CE00,
@@ -396,7 +464,9 @@
 				26047F46CB5A7EB5484CC8EF,
 				F060F83FB81055FAAE5D1C43,
 				B9B166BD325C1022ABFBD59F,
+				F963926B85921D47BD6C7024,
 				ED1181476730F54BB013FA2B,
+				0D2DBC00D12432A74F393D85,
 				FCC930963EBE87E233E0EF7A,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -423,6 +493,8 @@
 				519313D1C243F66C96B95B1E,
 				9E8F0D13D9374BBCAEBEF10D,
 				5BF2F8CCE43D1E6075CC6BCD,
+				6FC467C4869FA8DBF44ACA4E,
+				FEBDCCC648B501A03CB4A84E,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

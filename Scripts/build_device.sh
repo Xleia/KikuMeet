@@ -25,9 +25,7 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir "$STAGE/Payload"
 ditto "$APP" "$STAGE/Payload/Asakai.app"
-rm -f out/Asakai.ipa
-# zip explicit directory entries to preserve standard IPA layout.
-OUTPUT="$PWD/out/Asakai.ipa"
+# Always start with an empty archive, even when rebuilding the same version.
+OUTPUT="$STAGE/package.ipa"
 (cd "$STAGE" && /usr/bin/zip -q -r -y "$OUTPUT" Payload)
-python3 Scripts/validate_ipa.py out/Asakai.ipa "$BUNDLE_ID" | tee -a out/device-validation.txt
-(cd out && shasum -a 256 Asakai.ipa > Asakai.ipa.sha256)
+python3 Scripts/validate_ipa.py "$OUTPUT" "$BUNDLE_ID" --output-dir out | tee -a out/device-validation.txt

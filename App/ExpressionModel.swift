@@ -36,6 +36,7 @@ struct ExpressionServices: Sendable {
 @MainActor final class ExpressionModel: ObservableObject {
     private let services: ExpressionServices
     private let defaults: UserDefaults
+    @Published private(set) var serviceRevision = UUID()
     @Published private(set) var config: ExpressionConfig
     @Published private(set) var favorites: [ExpressionRecord]
     @Published private(set) var log = ExpressionLog()
@@ -76,6 +77,7 @@ struct ExpressionServices: Sendable {
     func apply(_ value: ExpressionConfig) {
         cancel()
         config = value
+        serviceRevision = UUID()
         defaults.set(try? JSONEncoder().encode(value), forKey: "expression.config")
     }
     func cancel() {
@@ -97,11 +99,11 @@ struct ExpressionServices: Sendable {
     func reset() { suspend(); log = ExpressionLog(); draft = "" }
 
     @discardableResult
-    func submit(_ edit: ExpressionEdit? = nil) -> Task<Void,Never>? {
+    func submit(_ edit: ExpressionEdit? = nil, context: GenerationContext = GenerationContext()) -> Task<Void,Never>? {
         guard canSubmit else { return nil }
         if edit != nil && (current?.input != input || !config.enabled) { return nil }
         let request = ExpressionRequest(input: input, style: style,
-                                        previous: edit == nil ? nil : current?.version.text, edit: edit)
+                                        previous: edit == nil ? nil : current?.version.text, edit: edit, context: context)
         let id = UUID(), start = ProcessInfo.processInfo.systemUptime
         token = id
         failed = false
@@ -118,7 +120,7 @@ struct ExpressionServices: Sendable {
                 } catch {
                     guard !Task.isCancelled, self?.token == id else { return }
                     reason = (error as? ExpressionFailure ?? .network).localizedDescription
-                    local = settings.fallback
+                    local = settings.fallback && (error as? ExpressionFailure) != .clarify
                 }
             }
             guard !Task.isCancelled, self?.token == id else { return }

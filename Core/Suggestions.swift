@@ -13,9 +13,11 @@ enum ReplyPolicy {
     static func classify(_ text: String) -> Utterance {
         let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"[。！？!?\s]+$"#, with: "", options: .regularExpression)
-        let requests = ["いただけますか", "いただけますでしょうか", "いただけないでしょうか", "いただけませんか", "頂けますか", "頂けますでしょうか", "頂けませんか", "もらえますか", "もらえますでしょうか", "もらえないでしょうか", "お願いします", "ください", "お願いできますか", "お願いしてもよろしいですか"]
+        let requests = ["いただけますか", "いただけますでしょうか", "いただけないでしょうか", "いただけませんか", "頂けますか", "頂けますでしょうか", "頂けませんか", "もらえますか", "もらえますでしょうか", "もらえないでしょうか", "お願いします", "ください", "お願いできますか", "お願いしてもよろしいですか", "お願いできますでしょうか", "いただけると助かります", "てもらえると助かります", "ていただけると幸いです"]
         if requests.contains(where: { s.hasSuffix($0) }) { return .request }
-        let questions = ["でしょうか", "ですか", "ますか", "ませんか", "ましたか", "なのか", "ですかね", "ますかね", "可能ですか", "いかがでしょう"]
+        let shortQuestions = ["進捗は", "進み具合は", "状況は", "残りは", "いつ頃", "あと何件", "何件残ってる", "大丈夫そう", "間に合いそう"]
+        if shortQuestions.contains(s) { return .question }
+        let questions = ["どうでしょう", "どうですかね", "ですかねえ", "ますでしょうか", "よろしいでしょうか", "でしょうか", "ですか", "ますか", "ませんか", "ましたか", "なのか", "ですかね", "ますかね", "可能ですか", "いかがでしょう"]
         if questions.contains(where: { s.hasSuffix($0) }) || text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("？") || text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") { return .question }
         return .statement
     }
@@ -118,7 +120,15 @@ struct GlossaryEntry: Identifiable, Equatable, Codable, Sendable {
     let term: String
     let reading: String
     let meaning: String
+    // Optional additions keep v0.2.2 data readable. Old entries are local-only.
+    var aliases: String?
+    var showInCaptions: Bool?
+    var allowGeneration: Bool?
     var id: String { term }
+    var synonyms: [String] {
+        (aliases ?? "").components(separatedBy: CharacterSet(charactersIn: ",，、;；\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
 }
 enum ITGlossary {
     static let entries: [GlossaryEntry] = [
@@ -157,7 +167,9 @@ enum ITGlossary {
         let meaning = entry.meaning.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty, term.count <= 80, !meaning.isEmpty, meaning.count <= 240,
               reading.count <= 120, !term.contains(where: { $0.isNewline }) else { return nil }
-        return .init(term: term, reading: reading, meaning: meaning)
+        guard (entry.aliases ?? "").count <= 240 else { return nil }
+        return .init(term: term, reading: reading, meaning: meaning, aliases: entry.aliases,
+                     showInCaptions: entry.showInCaptions, allowGeneration: entry.allowGeneration)
     }
     static func sanitize(_ custom: [GlossaryEntry]) -> [GlossaryEntry] {
         var result: [GlossaryEntry] = []
@@ -179,11 +191,33 @@ enum ITGlossary {
         let overrides = Set(local.map(\.term))
         return entries.filter { !overrides.contains($0.term) } + local
     }
+    static func generationMatches(in input: String, custom: [GlossaryEntry], builtIns: Bool) -> [GlossaryEntry] {
+        let local = sanitize(custom)
+        let names = Set(local.map(\.term))
+        let allowed = local.filter { $0.allowGeneration == true }
+        let extra = builtIns ? entries.filter { !names.contains($0.term) } : []
+        var claimed = Set<String>()
+        var matches: [GlossaryEntry] = []
+        for entry in allowed + extra {
+            let variants = entry.meaning.components(separatedBy: "／") + entry.synonyms + [entry.term, entry.reading]
+            let keys = variants.filter { !$0.isEmpty && input.localizedCaseInsensitiveContains($0) }
+            guard !keys.isEmpty, keys.allSatisfy({ !claimed.contains($0.lowercased()) }) else { continue }
+            claimed.formUnion(keys.map { $0.lowercased() })
+            matches.append(entry)
+            if matches.count == 12 { break }
+        }
+        return matches
+    }
+
     static func matches(in japanese: String, limit: Int = 4, custom: [GlossaryEntry] = []) -> [GlossaryEntry] {
         guard limit > 0 else { return [] }
         // Ordered by appearance, with longer terms first at the same position.
         let hits = combined(custom: custom).compactMap { entry -> (GlossaryEntry, String.Index)? in
-            japanese.range(of: entry.term).map { (entry, $0.lowerBound) }
+            guard entry.showInCaptions != false else { return nil }
+            let start = ([entry.term] + entry.synonyms).compactMap {
+                japanese.range(of: $0, options: .caseInsensitive)?.lowerBound
+            }.min()
+            return start.map { (entry, $0) }
         }.sorted { a, b in a.1 == b.1 ? a.0.term.count > b.0.term.count : a.1 < b.1 }
         return Array(hits.prefix(limit).map { $0.0 })
     }

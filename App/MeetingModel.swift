@@ -8,6 +8,7 @@ import CoreMedia
 @MainActor final class MeetingModel: ObservableObject {
     enum Mode: String, CaseIterable { case demo = "模拟", meter = "音源测试", live = "实时字幕" }
     enum Phase: String { case idle = "已停止", preparing = "准备中", running = "采集中", stopping = "释放中" }
+    let assistant = MeetingAssistant()
     @Published var mode: Mode = .live
     @Published var kind: InputKind = .microphone
     @Published var authorized = false
@@ -84,6 +85,9 @@ import CoreMedia
         kind = newKind; authorized = false
     }
     var version: String {
+        "v" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
+    }
+    var diagnosticVersion: String {
         let info = Bundle.main.infoDictionary ?? [:]
         return "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
     }
@@ -254,6 +258,7 @@ import CoreMedia
                 guard self.runID == id else { return }
                 try Task.checkCancellation()
                 self.resetMeeting(liveID: live ? id : nil)
+                if live { self.assistant.began() }
                 self.audio = snapshot
                 self.captureStart = ProcessInfo.processInfo.systemUptime
                 self.phase = .running
@@ -337,6 +342,7 @@ import CoreMedia
                 replyPin.reconcile(transcript)
                 cancelRetiredTranslations()
             }
+            assistant.received(transcript)
             translate(token)
             if change.latestChanged, let latest = transcript.segments.last {
                 updateReplies(latest)
@@ -487,7 +493,7 @@ import CoreMedia
         cancelResourceCheck()
         cancelTranslationPreparation()
         // Close the audio gate first and invalidate every recognition / translation token.
-        capture.stop(); stopTextWork() // Keep the last scalar input report for diagnostics.
+        capture.stop(); assistant.stopped(); stopTextWork() // Keep the last scalar input report for diagnostics.
         startTask?.cancel(); startTask = nil; resultTask?.cancel(); resultTask = nil
         inputs?.finish(); inputs = nil
         if let old = analyzer {
@@ -501,6 +507,7 @@ import CoreMedia
     }
     func clear() {
         stop()
+        assistant.clear()
         resetMeeting()
     }
     private func resetMeeting(liveID: UUID? = nil) {
@@ -513,6 +520,7 @@ import CoreMedia
         translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
     }
     func background() {
+        assistant.revoke()
         if phase != .idle || !translationWork.isEmpty { stop(reason: "应用进入后台，已停止。请手动重新开始。") }
         cancelResourceCheck()
         cancelTranslationPreparation()

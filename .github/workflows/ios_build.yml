@@ -99,6 +99,7 @@ jobs:
           echo 'Quick build: Swift core tests and iOS simulator tests were skipped.'
           echo 'Quick build: Swift core tests and iOS simulator tests were skipped.' >> "$GITHUB_STEP_SUMMARY"
       - name: Build and validate unsigned iPhoneOS Release IPA
+        id: package
         shell: bash
         run: |
           set -euo pipefail
@@ -118,8 +119,8 @@ jobs:
         with:
           name: Asakai-unsigned
           path: |
-            out/Asakai.ipa
-            out/Asakai.ipa.sha256
+            out/${{ steps.package.outputs.ipa }}
+            out/${{ steps.package.outputs.ipa }}.sha256
             out/device-validation.txt
           if-no-files-found: error
           retention-days: 7

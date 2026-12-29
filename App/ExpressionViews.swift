@@ -44,6 +44,7 @@ private struct DraftEditor: UIViewRepresentable {
 
 struct ExpressionPanel: View {
     @ObservedObject var writer: ExpressionModel
+    let context: () -> GenerationContext
     let typing: Bool
     @Binding var expanded: Bool
     @Binding var reading: Bool
@@ -108,7 +109,7 @@ struct ExpressionPanel: View {
                 if writer.working { writer.cancel() }
                 else {
                     hideKeyboard()
-                    writer.submit()
+                    writer.submit(context: context())
                 }
             } label: {
                 HStack(spacing: 4) {
@@ -134,10 +135,10 @@ struct ExpressionPanel: View {
                     }
                     if let error = writer.backError { Text(error).font(.caption).foregroundStyle(.orange) }
                     if row.version.local && writer.config.enabled && !writer.showOld {
-                        Button("AI 重新生成") { writer.submit() }
+                        Button("AI 重新生成") { writer.submit(context: context()) }
                     }
                 } else if !writer.working {
-                    Text(writer.config.enabled ? "点「生成」将输入发送至你配置的中转服务，不附带会议字幕。" : "当前使用本地中译日。可在 AI 服务中配置模型。")
+                    Text(writer.config.enabled ? "点「生成」发送输入和获准的辅助信息。可在 Aa 查看本场授权。" : "当前使用本地中译日。可在 AI 服务中配置模型。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
@@ -148,7 +149,7 @@ struct ExpressionPanel: View {
             HStack(spacing: 4) {
                 Menu {
                     ForEach(ExpressionEdit.allCases, id: \.self) { action in
-                        Button(action.rawValue) { writer.submit(action) }
+                        Button(action.rawValue) { writer.submit(action, context: context()) }
                     }
                 } label: { Label("改写",systemImage:"arrow.triangle.2.circlepath").padding(.horizontal,8).frame(height:44) }
                 .disabled(composing || writer.current == nil || writer.showOld || !writer.config.enabled)
@@ -162,7 +163,7 @@ struct ExpressionPanel: View {
                 icon("doc.on.doc","复制日语") { UIPasteboard.general.string = writer.current?.version.text }
                     .disabled(writer.current == nil)
                 Menu {
-                    Button("本地回答与术语", action: openPhrases)
+                    Button("智能回答与术语", action: openPhrases)
                     Button("AI 服务",action:openSettings)
                     Button("复制输入") { UIPasteboard.general.string = writer.draft }.disabled(writer.input.isEmpty)
                     Button("粘贴输入") { if let value = UIPasteboard.general.string { writer.draft = value } }
@@ -223,6 +224,8 @@ private struct ExpressionHistory: View {
 struct ExpressionReader: View {
     @ObservedObject var meeting: MeetingModel
     let version: ExpressionVersion
+    var parallel: [String] = []
+    var reportLines: [String]? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var index = 0
     @State private var playing = false
@@ -230,7 +233,7 @@ struct ExpressionReader: View {
     @State private var showChinese = false
     @State private var options = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var lines: [String] { ReadingLines.split(version.text) }
+    private var lines: [String] { reportLines ?? ReadingLines.split(version.text) }
     private func advance(_ delta: Int) {
         index = max(0,min(lines.count-1,index+delta))
     }
@@ -250,7 +253,12 @@ struct ExpressionReader: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:20) {
                         ForEach(lines.indices,id:\.self) { n in
-                            JapaneseReading(text: lines[n],scale: n == index ? 1.52 : 1)
+                            VStack(alignment: .leading, spacing: 6) {
+                                JapaneseReading(text: lines[n],scale: n == index ? 1.52 : 1)
+                                if n == index && parallel.indices.contains(n) {
+                                    Text(parallel[n]).font(.body).foregroundStyle(.secondary)
+                                }
+                            }
                                 .padding(.leading,14).opacity(n == index ? 1 : 0.69)
                                 .overlay(alignment:.leading) {
                                     if index == n { Capsule().fill(accent).frame(width:5) }
@@ -287,6 +295,8 @@ struct ExpressionReader: View {
                 }.frame(minHeight:44)
             }.fixedSize(horizontal:false,vertical:true).defaultScrollAnchor(.center,for:.alignment)
         }.padding(.horizontal,16)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = meeting.phase == .running }
         .onChange(of:options) { _,open in if open { playing = false } }
         .sheet(isPresented:$options) { NavigationStack { Form { ReadingSettings() }.toolbar {
             ToolbarItem(placement:.confirmationAction) { Button("完成") { options = false } }

@@ -16,6 +16,30 @@ struct ReadingUnit: Sendable {
     ]
     var kanji: Bool { word.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) } }
 
+    // Prefer the longest matching custom reading at each position. Only the gaps
+    // go through the tokenizer, so a domain term can span several system tokens.
+    static func units(_ text: String, custom: [GlossaryEntry]) -> [ReadingUnit] {
+        let words = custom.filter { !$0.reading.isEmpty && text.contains($0.term) && !$0.term.isEmpty }
+            .sorted { $0.term.count > $1.term.count }
+        guard !words.isEmpty else { return units(text) }
+        var result = [ReadingUnit]()
+        var start = text.startIndex
+        var cursor = start
+        while cursor < text.endIndex {
+            guard let word = words.first(where: { text[cursor...].hasPrefix($0.term) }) else {
+                cursor = text.index(after: cursor)
+                continue
+            }
+            if start < cursor { result += units(String(text[start..<cursor])) }
+            let end = text.index(cursor, offsetBy: word.term.count)
+            result.append(ReadingUnit(word: String(text[cursor..<end]), kana: word.reading))
+            cursor = end
+            start = end
+        }
+        if start < text.endIndex { result += units(String(text[start...])) }
+        return result
+    }
+
     // Keep punctuation and whitespace skipped by the tokenizer in the original order.
     static func units(_ text: String) -> [ReadingUnit] {
         let source = text as NSString
@@ -83,6 +107,12 @@ private struct WordWrap: Layout {
     }
 }
 
+private struct ReadingKey: Equatable {
+    let text: String
+    let mode: RubyMode
+    let glossary: Data
+}
+
 struct JapaneseReading: View {
     let text: String
     var scale: CGFloat = 1
@@ -90,7 +120,9 @@ struct JapaneseReading: View {
     @AppStorage("expression.rubyScale") private var rubyScale = 1.0
     @AppStorage("expression.font") private var fontSize = 23.0
     @ScaledMetric(relativeTo: .body) private var factor: CGFloat = 1
+    @AppStorage("v022.customGlossary") private var glossary = Data()
     @State private var parsed = ""
+    @State private var parsedGlossary = Data()
     @State private var units = [ReadingUnit]()
     private var size: CGFloat { factor * CGFloat(fontSize) * scale }
 
@@ -118,13 +150,16 @@ struct JapaneseReading: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: mode.rawValue + text) {
-            guard mode != .off, parsed != text else { return }
-            let value = text
-            let parts = await Task.detached(priority: .userInitiated) { ReadingUnit.units(value) }.value
+        .task(id: ReadingKey(text: text, mode: mode, glossary: glossary)) {
+            guard mode != .off, parsed != text || parsedGlossary != glossary else { return }
+            let value = text, data = glossary
+            let parts = await Task.detached(priority: .userInitiated) {
+                ReadingUnit.units(value, custom: ITGlossary.decode(data))
+            }.value
             guard !Task.isCancelled else { return }
             units = parts
             parsed = value
+            parsedGlossary = data
         }
     }
 }

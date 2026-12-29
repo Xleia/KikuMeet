@@ -2,6 +2,10 @@
 """Cross-platform packaging validation, including Mach-O LC_BUILD_VERSION (iOS=2).
 Accept only a thin arm64 executable; simulator arm64 is explicitly rejected.
 """
+import hashlib
+import os
+import re
+from pathlib import Path
 import argparse, plistlib, struct, zipfile
 
 def verify_macho(blob):
@@ -44,6 +48,34 @@ def verify_ipa(path,bundle):
         print('Info.plist:',p['CFBundleIdentifier'],p['CFBundleShortVersionString'],p['MinimumOSVersion'],p['DTPlatformName'])
         print(verify_macho(z.read(prefix+'Asakai')))
         print('ZIP structure, CRC, and unsigned Payload/Asakai.app: OK')
+    return p
+
+
+def publish_ipa(path, bundle, output_dir):
+    info = verify_ipa(path, bundle)
+    version = info['CFBundleShortVersionString']
+    build = info.get('CFBundleVersion', '')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or not re.fullmatch(r'[0-9]+', build):
+        raise ValueError('invalid KikuMeet version or build')
+    name = f'KikuMeet-v{version}.ipa'
+    data = Path(path).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    dest = Path(output_dir) / name
+    dest.write_bytes(data)
+    dest.with_suffix('.ipa.sha256').write_text(f'{digest}  {name}\n', encoding='ascii')
+    print(f'Version: {version} ({build})')
+    print(f'IPA: {name}')
+    return name
+
+
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('ipa'); parser.add_argument('bundle'); a=parser.parse_args()
-    verify_ipa(a.ipa,a.bundle)
+    parser=argparse.ArgumentParser(); parser.add_argument('ipa'); parser.add_argument('bundle')
+    parser.add_argument('--output-dir')
+    a = parser.parse_args()
+    if a.output_dir:
+        name = publish_ipa(a.ipa, a.bundle, a.output_dir)
+        if os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as outputs:
+                outputs.write(f'ipa={name}\n')
+    else:
+        verify_ipa(a.ipa, a.bundle)

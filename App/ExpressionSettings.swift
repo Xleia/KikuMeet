@@ -29,7 +29,7 @@ struct ExpressionSettings: View {
         let site = (try? RelayAddress(config.endpoint).base.absoluteString) ?? "尚未填写有效的 HTTPS 服务地址"
         switch action {
         case .save:
-            return "服务地址 \(site)\n点生成、改写或重试时会将输入及相关改写文本传给该中转服务。请仅使用允许外发的内容。不会附带会议字幕或音频。"
+            return "服务地址 \(site)\n生成时会发送主动输入、改写原文、已启用的偏好及匹配术语。汇报和问题会单独确认，本场背景、定稿上下文及自动回答另行授权。不会发送音频。"
         case .test: return "向 \(site) 发送凭证和一条合成测试短句。使用当前所选档位，可能产生费用。"
         default: return "使用密钥向 \(site) 请求模型列表，不含会议数据。"
         }
