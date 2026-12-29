@@ -8,7 +8,22 @@ import UIKit
 }
 
 private let appName = "KikuMeet 会议助手"
-private let accent = Color(red: 0.15, green: 0.39, blue: 0.92)
+private let brand = Color(red: 0, green: 0.46, blue: 0.41)
+private let accent = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.40, green: 0.87, blue: 0.78, alpha: 1)
+        : UIColor(red: 0, green: 0.42, blue: 0.39, alpha: 1)
+})
+private let canvas = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.06, green: 0.10, blue: 0.13, alpha: 1)
+        : UIColor(red: 0.945, green: 0.96, blue: 0.96, alpha: 1)
+})
+private let surface = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.10, green: 0.15, blue: 0.18, alpha: 1)
+        : .white
+})
 private enum Page: String, Hashable { case home, meeting, settings }
 private enum CaptionLanguage: String, CaseIterable, Hashable {
     case both = "双语", japanese = "仅日语", chinese = "仅中文"
@@ -33,7 +48,7 @@ private func chinese(_ row: Segment) -> String {
 private extension View {
     func panel(_ inset: CGFloat = 14) -> some View {
         padding(inset).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .background(surface, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 private struct SizedCaption: View {
@@ -107,7 +122,7 @@ struct MeetingView: View {
                 }
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground)).tint(accent).preferredColorScheme(scheme)
+        .background(canvas).tint(accent).preferredColorScheme(scheme)
         .task {
             guard !loaded else { return }
             loaded = true
@@ -150,30 +165,74 @@ struct MeetingView: View {
         model.start(); page = .meeting
     }
     private var stopButton: some View {
-        Button("停止", role: .destructive) { model.stop() }.buttonStyle(.borderedProminent).tint(.red)
+        Button(role: .destructive) { model.stop() } label: {
+            Label("停止", systemImage: "stop.fill").font(.subheadline.bold())
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .foregroundStyle(.white)
+                .background(Color(red: 0.77, green: 0.17, blue: 0.21), in: Capsule())
+        }.buttonStyle(.plain).layoutPriority(2)
             .disabled(model.phase == .idle || model.phase == .stopping)
+    }
+    private var resourceButton: some View {
+        Button { tool = .resources } label: {
+            HStack(spacing: 9) {
+                Image(systemName: model.languageReady ? "checkmark.circle.fill" : "exclamationmark.circle")
+                Text(resourceLabel).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                if model.languageReady { Text("日语 → 简中").font(.footnote) }
+                Image(systemName: "chevron.right").font(.caption.bold())
+            }
+            .padding(.horizontal, 14).padding(.vertical, 13).frame(minHeight: 48)
+            .foregroundStyle(model.languageReady ? accent : Color.primary)
+            .background((model.languageReady ? accent : Color.orange).opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(.plain).accessibilityHint("查看语言资源和麦克风权限")
+    }
+    private var startControls: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Button { model.authorized.toggle() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: model.authorized ? "checkmark.square.fill" : "square")
+                        .font(.title2).foregroundStyle(accent)
+                    Text("已确认有权处理当前音源").font(.subheadline)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(model.busy)
+                .accessibilityValue(model.authorized ? "已勾选" : "未勾选")
+            Button { requestStart() } label: {
+                Label("开始会议", systemImage: "play.fill").font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.borderedProminent).tint(brand).buttonBorderShape(.roundedRectangle(radius: 17))
+                .disabled(!canStart || !model.authorized)
+            Text(canStart && model.authorized && model.languageReady ? "本场字幕仅保留在内存中" : startHint)
+                .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+            if model.permissionStatus == .denied {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                } label: { Text("打开系统设置恢复权限").frame(minHeight: 44) }
+            }
+            if hasHistory {
+                Button { tool = .history } label: {
+                    Text("回看上一场（\(model.transcript.segments.count) 条）").frame(minHeight: 44)
+                }
+            }
+        }
     }
     private var home: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("KikuMeet").font(.largeTitle.bold()); Text("会议助手").foregroundStyle(.secondary)
-                    }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "waveform").font(.title2.bold()).foregroundStyle(.white)
+                        .frame(width: 44, height: 44).background(brand, in: RoundedRectangle(cornerRadius: 14))
+                        .accessibilityHidden(true)
+                    Text("KikuMeet").font(.title.bold()).lineLimit(1).minimumScaleFactor(0.65)
                     Spacer()
                     Button { tool = .quick } label: {
-                        Image(systemName: "gearshape").font(.title2).padding(12).background(.regularMaterial, in: Circle())
+                        Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 44, height: 44)
+                            .foregroundStyle(.primary).background(surface, in: Circle())
                     }.accessibilityLabel("快捷设置")
-                }
-                Button { tool = .resources } label: {
-                    HStack {
-                        Image(systemName: model.languageReady ? "checkmark.circle.fill" : "exclamationmark.circle")
-                        Text(resourceLabel).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Text("详情").font(.subheadline).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                    }.foregroundStyle(model.languageReady ? Color.green : Color.orange).panel()
-                }.buttonStyle(.plain)
+                }.padding(.bottom, 6)
+                resourceButton
                 if active {
                     HStack {
                         Text(model.phase.rawValue); Spacer()
@@ -181,40 +240,30 @@ struct MeetingView: View {
                         stopButton
                     }.panel()
                 }
-                Text("选择音源").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Text("会议音源").font(.headline).padding(.top, 8)
                 sourceCard(.microphone, title: "手机麦克风", icon: "mic", detail: "接收周围的声音")
                 sourceCard(.external, title: "USB 外接输入", icon: "cable.connector", detail: "接收外接设备音频")
-                Text("字幕设置").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Text("实时字幕").font(.headline).padding(.top, 6)
                 speedControls.panel()
-                if !active {
-                    Toggle("已确认有权处理当前音源", isOn: $model.authorized).font(.subheadline).disabled(model.busy)
-                    Button { requestStart() } label: {
-                        Label("开始会议", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
-                    }.buttonStyle(.borderedProminent).controlSize(.large).disabled(!canStart || !model.authorized)
-                    Text(startHint).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                    if model.permissionStatus == .denied {
-                        Button("打开系统设置恢复权限") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
-                    }
-                    if hasHistory { Button("回看上一场（\(model.transcript.segments.count) 条）") { tool = .history } }
-                }
+                if !active { startControls }
                 if let error = model.errorMessage { Text(error).font(.footnote).foregroundStyle(.orange) }
-            }.padding(16).frame(maxWidth: 620).frame(maxWidth: .infinity)
-        }
+            }.padding(18).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }.background(canvas)
     }
     private func sourceCard(_ kind: InputKind, title: String, icon: String, detail: String) -> some View {
         Button {
             model.selectInput(kind); savedInput = model.kind.rawValue
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon).font(.title2).frame(width: 36)
+                Image(systemName: icon).font(.title2).frame(width: 30)
+                    .foregroundStyle(model.kind == kind ? accent : Color.secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline).foregroundStyle(.primary)
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Image(systemName: model.kind == kind ? "checkmark.circle.fill" : "circle")
+                Image(systemName: model.kind == kind ? "checkmark.circle.fill" : "circle").font(.title3)
+                    .foregroundStyle(model.kind == kind ? accent : Color.secondary)
             }.panel(12).overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(model.kind == kind ? accent : Color.clear, lineWidth: 2))
         }.buttonStyle(.plain).disabled(model.busy)
             .accessibilityAddTraits(model.kind == kind ? .isSelected : [])
@@ -228,19 +277,27 @@ struct MeetingView: View {
             Toggle(isOn: $zhFast) {
                 VStack(alignment: .leading) { Text("快速中文翻译（实验）"); Text("临时译文可能遗漏句尾否定").font(.caption).foregroundStyle(.secondary) }
             }
-        }.disabled(model.busy)
+        }.tint(brand).disabled(model.busy)
     }
     private var phaseLabel: some View {
         HStack(spacing: 4) {
-            Circle().fill(model.phase == .running ? Color.green : Color.secondary).frame(width: 7, height: 7)
-            Text(model.phase.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Circle().fill(model.phase == .running ? accent : Color.secondary).frame(width: 8, height: 8)
+            Text(model.phase.rawValue).font(.subheadline.weight(.medium))
+                .foregroundStyle(model.phase == .running ? accent : Color.secondary).lineLimit(1)
         }
     }
     private func header(_ wide: Bool) -> some View {
         HStack(spacing: 9) {
             if wide {
-                Text(appName).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
-                phaseLabel
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        Text("KikuMeet").font(.headline)
+                        phaseLabel
+                        if model.phase == .running { Text(model.kind.rawValue).font(.footnote).foregroundStyle(.secondary) }
+                    }.fixedSize(horizontal: true, vertical: false)
+                    HStack { Text("KikuMeet").font(.headline); phaseLabel }.fixedSize(horizontal: true, vertical: false)
+                    phaseLabel
+                }
             } else {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("实时会议").font(.title2.bold()).lineLimit(1)
@@ -252,16 +309,19 @@ struct MeetingView: View {
             }
             Spacer(minLength: 4)
             TimelineView(.periodic(from: .now, by: 1)) { _ in
-                Text(clockText(model.elapsed)).font(.subheadline.monospacedDigit()).lineLimit(1)
-            }
+                Text(clockText(model.elapsed)).font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+            }.layoutPriority(1)
             if !wide {
-                Button { tool = .history } label: { Image(systemName: "clock.arrow.circlepath") }
+                Button { tool = .history } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44) }
                     .accessibilityLabel("全部历史")
             }
             if active { stopButton }
-            else { Button("开始") { requestStart() }.buttonStyle(.borderedProminent).disabled(!canStart) }
-        }.padding(.horizontal, 10).padding(.vertical, wide ? 4 : 7)
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            else {
+                Button { requestStart() } label: { Text("开始").frame(minWidth: 44, minHeight: 32) }
+                    .buttonStyle(.borderedProminent).tint(brand).disabled(!canStart)
+            }
+        }.padding(.horizontal, 10).padding(.vertical, wide ? 3 : 6)
+            .background(canvas)
     }
     @ViewBuilder private var errors: some View {
         if let error = model.errorMessage { Text(error).font(.caption).foregroundStyle(.orange).padding(.horizontal, 10) }
@@ -298,27 +358,27 @@ struct MeetingView: View {
     }
     private func landscape(width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            header(true); errors; Divider()
-            HStack(alignment: .top, spacing: 6) {
+            header(true); errors
+            HStack(alignment: .top, spacing: 9) {
                 HistoryFeed(model: model, jpSize: max(0,jpSize-1), zhSize: max(0,zhSize-1),
                             language: captionLanguage, compact: true, follow: $follow)
-                    .frame(width: max(1,width*0.35-5))
+                    .frame(width: max(1, (width - 21) * 0.35))
                 GeometryReader { geo in
                     let hasReply = showReplies && model.visibleReply != nil
-                    let available = max(1, geo.size.height - (hasReply ? 6 : 0))
-                    VStack(spacing: 6) {
+                    let available = max(1, geo.size.height - (hasReply ? 8 : 0))
+                    VStack(spacing: 8) {
                         ScrollView { captionContent(compact: true) }
                             .frame(height: hasReply ? max(1, available*0.43) : available)
-                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                            .background(surface, in: RoundedRectangle(cornerRadius: 15))
                         if hasReply {
                             // The answer gets its own viewport. Long captions never push it off-screen.
                             ScrollView { replyContent(compact: true) }
                                 .frame(maxHeight: .infinity)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                                .background(surface, in: RoundedRectangle(cornerRadius: 15))
                         }
                     }
                 }
-            }.padding(.horizontal, 3).padding(.vertical, 4)
+            }.padding(.horizontal, 6).padding(.bottom, 5)
         }
     }
     private var captions: some View { captionContent(compact: false) }
@@ -344,8 +404,8 @@ struct MeetingView: View {
             if let latest = model.transcript.segments.last {
                 VStack(alignment: .leading, spacing: compact ? 4 : 8) {
                     HStack {
-                        Text(model.transcript.provisional.isEmpty ? (compact ? "当前字幕" : "当前日语") : "最新定稿字幕")
-                            .font(.caption.bold()).foregroundStyle(accent)
+                        Text(model.transcript.provisional.isEmpty ? "当前字幕" : "最新定稿字幕")
+                            .font(.subheadline.bold()).foregroundStyle(accent)
                         Spacer()
                         Text("已定稿").font(.caption2).foregroundStyle(.secondary)
                     }
@@ -353,15 +413,16 @@ struct MeetingView: View {
                         SizedCaption(text: latest.japanese, level: jpSize, weight: .semibold)
                     }
                     if captionLanguage.showsChinese {
-                        if captionLanguage.showsJapanese { Divider() }
+                        if captionLanguage.showsJapanese && !compact { Divider() }
                         if !compact { Text("中文翻译").font(.caption.bold()).foregroundStyle(.secondary) }
                         SizedCaption(text: chinese(latest), level: zhSize, weight: .medium)
+                            .foregroundStyle(accent)
                         if case .failed(let error) = latest.translation {
                             Text(error).font(.caption).foregroundStyle(.orange)
-                            Button("重试翻译") { model.retry(latest) }.font(.caption)
+                            Button { model.retry(latest) } label: { Text("重试翻译").font(.subheadline).frame(minHeight: 44) }
                         }
                     }
-                }.panel(compact ? 8 : 14)
+                }.padding(.horizontal, compact ? 6 : 0).panel(compact ? 9 : 14)
             } else if model.transcript.provisional.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(active ? "等待日语语音…" : "开始会议后显示字幕").font(.title3)
@@ -372,18 +433,51 @@ struct MeetingView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private var replies: some View { replyContent(compact: false) }
-    private func replyContent(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 5 : 9) {
-            HStack {
-                Text("建议回答").font(compact ? .subheadline.weight(.semibold) : .headline)
-                Spacer()
-                if model.visibleReply != nil {
-                    Button { model.toggleReplyPin() } label: {
-                        Label(model.replyPin.snapshot == nil ? "锁定" : "解除锁定",
-                              systemImage: model.replyPin.snapshot == nil ? "pin" : "lock.fill").font(.caption)
-                    }.buttonStyle(.bordered).controlSize(compact ? .small : .regular)
+    private var tonePicker: some View {
+        HStack(spacing: 3) {
+            ForEach(ReplyKind.allCases, id: \.self) { kind in
+                Button { tone = kind } label: {
+                    Text(kind == .confirm ? "待确认" : kind == .yes ? "肯定" : "婉拒")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tone == kind ? accent : Color.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 6)
+                        .frame(minWidth: 44, maxWidth: .infinity)
+                        .background(tone == kind ? accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(kind.rawValue)
+                    .accessibilityAddTraits(tone == kind ? .isSelected : [])
+            }
+        }.padding(.horizontal, 4).background(canvas, in: RoundedRectangle(cornerRadius: 11))
+    }
+    private var pinButton: some View {
+        Button { model.toggleReplyPin() } label: {
+            Label(model.replyPin.snapshot == nil ? "锁定" : "解锁",
+                  systemImage: model.replyPin.snapshot == nil ? "pin" : "pin.fill")
+                .font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }.foregroundStyle(accent)
+    }
+    @ViewBuilder private var replyControls: some View {
+        if model.visibleReply != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    Text("建议回答").font(.subheadline.bold()).fixedSize()
+                    tonePicker.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 4)
+                    pinButton.fixedSize()
+                }
+                VStack(spacing: 4) {
+                    HStack { Text("建议回答").font(.headline); Spacer(); pinButton }
+                    tonePicker
                 }
             }
+        } else {
+            Text("建议回答").font(.headline)
+        }
+    }
+    private func replyContent(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 5 : 9) {
+            replyControls
             if let reply = model.visibleReply {
                 // Omit repeated questions only when the corresponding Japanese caption is actually visible.
                 if !compact || !captionLanguage.showsJapanese || !model.transcript.provisional.isEmpty || reply.rowID != model.transcript.segments.last?.id {
@@ -391,34 +485,19 @@ struct MeetingView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                     Text(reply.question).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                 }
-                HStack(spacing: 3) {
-                    ForEach(ReplyKind.allCases, id: \.self) { kind in
-                        Button {
-                            tone = kind
-                        } label: {
-                            Text(kind == .confirm ? "待确认" : kind == .yes ? "肯定" : "婉拒")
-                                .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity)
-                                .padding(.vertical, compact ? 4 : 7)
-                                .foregroundStyle(tone == kind ? Color.white : Color.primary)
-                                .background(tone == kind ? accent : Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
-                        }.buttonStyle(.plain).accessibilityAddTraits(tone == kind ? .isSelected : [])
-                    }
-                }
                 if let selected = reply.replies.first(where: { $0.kind == tone }) ?? reply.replies.first {
                     VStack(alignment: .leading, spacing: compact ? 4 : 7) {
                         SizedCaption(text: selected.japanese, level: replySize, weight: .semibold)
-                        Text(selected.reading).font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
-                        Divider()
-                        Text(selected.chinese).font(compact ? .footnote : .subheadline)
-                    }.padding(compact ? 7 : 10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                        Text(selected.reading).font(.footnote).foregroundStyle(.secondary)
+                        Text(selected.chinese).font(.subheadline)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                     if !compact || tone != .confirm {
                         Text(tone == .confirm ? "事实不明时优先使用待确认回答。" : "仅在实际情况成立时照读。")
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
             } else { Text("等待已定稿的提问或请求…").font(.subheadline).foregroundStyle(.secondary) }
-        }.panel(compact ? 8 : 14)
+        }.padding(.horizontal, compact ? 6 : 0).panel(compact ? 9 : 14)
     }
     @ViewBuilder private var terms: some View {
         let text = model.transcript.provisional.isEmpty ? (model.transcript.segments.last?.japanese ?? "") : model.transcript.provisional
@@ -537,9 +616,11 @@ private struct HistoryFeed: View {
                             }
                             if language.showsChinese {
                                 SizedCaption(text: chinese(row), level: zhSize).foregroundStyle(.secondary)
-                                if case .failed = row.translation { Button("重试") { model.retry(row) }.font(.caption2) }
+                            if case .failed = row.translation {
+                                Button { model.retry(row) } label: { Text("重试").font(.footnote).frame(minWidth: 44, minHeight: 44) }
                             }
-                        }.padding(compact ? 5 : 8).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }.padding(compact ? 7 : 10).frame(maxWidth: .infinity, alignment: .leading)
                             .background(row.id == model.transcript.segments.last?.id ? accent.opacity(0.09) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 7))
                             .id(row.id)
@@ -578,10 +659,11 @@ private struct HistoryFeed: View {
                 Text(follow.following ? "自动跟随" : "正在回看").font(.caption2).foregroundStyle(.secondary)
                 Spacer()
                 Button { userMoving = false; follow.goToLatest(); position.scrollTo(edge: .bottom) } label: {
-                    Label("回到最新", systemImage: "arrow.down.to.line").font(.caption2)
-                }.buttonStyle(.bordered).controlSize(.small)
-            }.padding(.horizontal, 6).padding(.bottom, compact ? 3 : 6)
-        }.background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                    Label("回到最新", systemImage: "arrow.down.to.line")
+                        .font(.footnote.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+                }.foregroundStyle(accent)
+            }.padding(.horizontal, 10)
+        }.background(surface, in: RoundedRectangle(cornerRadius: 15))
     }
 }
 private struct HistorySheet: View {
@@ -618,7 +700,7 @@ private struct Resources: View {
                     LabeledContent("麦克风", value: model.permissionStatus.rawValue)
                     Text("首次下载需要网络。生成模型不可用不影响基础字幕与固定话术。").font(.footnote)
                 }
-                if let error = model.translationError { Text(error).foregroundStyle(.orange) }
+                if let error = model.translationResourceError { Text(error).foregroundStyle(.orange) }
             }.navigationTitle("语言资源").toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
             .sheet(isPresented: $preparing, onDismiss: { model.cancelTranslationPreparation() }) {
                 NavigationStack {
@@ -627,7 +709,7 @@ private struct Resources: View {
                         Text("仅准备系统语言资源，不提交会议文本。首次下载需网络。")
                         Text(model.translationStatus.label)
                         if model.preparingTranslation { ProgressView() }
-                        if let error = model.translationError { Text(error).foregroundStyle(.orange) }
+                        if let error = model.translationResourceError { Text(error).foregroundStyle(.orange) }
                         Button("关闭") { preparing = false }.buttonStyle(.bordered); Spacer()
                     }.padding().navigationTitle("翻译资源")
                     .translationTask(source: AppleTranslation.source, target: AppleTranslation.target, action: model.prepareTranslation(using:))
@@ -765,6 +847,14 @@ struct DiagnosticsView: View {
                     if metrics.nearClipSamples > 0 { Text("曾采样到接近满幅的峰值；可能过载，适当降低输出音量。").foregroundStyle(.orange).font(.caption) }
                     Text("音频数据为最近一次约 100 ms 间隔的采样汇总；峰值可能漏掉瞬时尖峰。识别回调只统计有效时间范围，定稿接纳包含修订；差值不等同于丢句，静音也会产生时间差。").font(.caption)
                 }
+                Section("定稿处理明细") {
+                    let totals = model.transcript.events
+                    LabeledContent("新增 / 原文修订", value: "\(totals.insertions) / \(totals.revisions)")
+                    LabeledContent("同文重放", value: "\(totals.replays)")
+                    LabeledContent("多行覆盖次数 / 被替换行数", value: "\(totals.replacements) / \(totals.removedRows)")
+                    LabeledContent("空文本 / 重叠不明", value: "\(totals.emptyFinals) / \(totals.ambiguousFinals)")
+                    Text("接纳包括新增、原文修订和多行覆盖。历史行数等于新增行数加覆盖次数，再减去被替换行数。重试翻译不增加定稿数。").font(.caption)
+                }
                 Section("近 256 次延迟统计") {
                     latencyRows("日语定稿", window: model.transcript.timing.finalLatency)
                     latencyRows("临时更新间隔", window: model.transcript.timing.previewIntervals)
@@ -774,7 +864,8 @@ struct DiagnosticsView: View {
                 }
                 Section("可恢复错误") {
                     Text(model.errorMessage ?? "音源／识别：无")
-                    Text(model.translationError ?? "翻译：无")
+                    Text(model.translationResourceError ?? "翻译资源：无")
+                    Text(model.translationError ?? "字幕翻译：无")
                     Text(model.generationError ?? "生成：无")
                 }
                 Section("隐私") { Text("不写入音频、字幕、上下文或诊断日志。仅在明确开始后采集。离开前台即停止，系统资源可能需联网下载。") }

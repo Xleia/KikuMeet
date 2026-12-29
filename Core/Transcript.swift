@@ -5,7 +5,8 @@ struct AudioSpan: Equatable, Sendable {
     let start: Int64
     let end: Int64
     var valid: Bool { start >= 0 && end > start }
-    func overlaps(_ other: Self) -> Bool { start < other.end && other.start < end }
+    func precedes(_ other: Self) -> Bool { end <= other.start }
+    func overlaps(_ other: Self) -> Bool { !precedes(other) && !other.precedes(self) }
 }
 struct RecognitionEvent: Sendable {
     let session: UUID
@@ -13,10 +14,25 @@ struct RecognitionEvent: Sendable {
     let text: String
     let final: Bool
 }
+struct SourceToken: Equatable, Sendable {
+    let session: UUID
+    let segment: UUID
+    let revision: Int
+}
 struct WorkToken: Hashable, Sendable {
     let session: UUID
     let segment: UUID
     let revision: Int
+    let attempt: Int
+}
+enum FinalDecision: Sendable {
+    case insertion, replay, revision, replacement(removed: Int), empty, ambiguous
+}
+struct TranscriptChange: Sendable {
+    let translation: WorkToken?
+    let invalidatesWork: Bool
+    let latestChanged: Bool
+    static let unchanged = TranscriptChange(translation: nil, invalidatesWork: false, latestChanged: false)
 }
 enum TranslationState: Equatable, Sendable {
     case pending, translated(String), failed(String)
@@ -26,6 +42,7 @@ struct Segment: Identifiable, Equatable, Sendable {
     var span: AudioSpan
     var japanese: String
     var revision: Int
+    var translationAttempt: Int = 0
     var translation: TranslationState = .pending
 }
 
@@ -89,10 +106,13 @@ struct Transcript: Sendable {
         self = Transcript()
     }
     mutating func accept(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> WorkToken? {
-        guard session == event.session, event.span.valid else { return nil }
+        ingest(event, elapsed: elapsed).translation
+    }
+    mutating func ingest(_ event: RecognitionEvent, elapsed: TimeInterval? = nil) -> TranscriptChange {
+        guard session == event.session, event.span.valid else { return .unchanged }
         let oldPreview = provisional
-        let token = apply(event)
-        events.record(event, acceptedFinal: token != nil, elapsed: elapsed)
+        let (decision, token) = apply(event)
+        events.record(event, decision: decision, elapsed: elapsed)
         if let elapsed {
             if let token, let row = row(for: token) {
                 timing.record(event, text: row.japanese, elapsed: elapsed)
@@ -100,10 +120,16 @@ struct Transcript: Sendable {
                 timing.record(event, text: provisional, elapsed: elapsed)
             }
         }
-        return token
+        guard let token else { return .unchanged }
+        let invalidates: Bool
+        switch decision {
+        case .revision, .replacement: invalidates = true
+        default: invalidates = false
+        }
+        return TranscriptChange(translation: token, invalidatesWork: invalidates,
+                                latestChanged: token.segment == segments.last?.id)
     }
-    private mutating func apply(_ event: RecognitionEvent) -> WorkToken? {
-        guard session == event.session, event.span.valid else { return nil }
+    private mutating func apply(_ event: RecognitionEvent) -> (FinalDecision?, WorkToken?) {
         let text = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Rows stay sorted and non-overlapping. Find the first possible overlap
         // without scanning the entire meeting on every volatile callback.
@@ -112,37 +138,38 @@ struct Transcript: Sendable {
         while upper < segments.count, segments[upper].span.start < event.span.end { upper += 1 }
         let overlapping = first..<upper
         if !event.final {
-            guard overlapping.isEmpty else { return nil }
-            if let old = provisionalSpan, event.span.end < old.start { return nil }
+            guard overlapping.isEmpty else { return (nil, nil) }
+            if let old = provisionalSpan, event.span.precedes(old) { return (nil, nil) }
             provisional = text; provisionalSpan = text.isEmpty ? nil : event.span
-            return nil
+            return (nil, nil)
         }
         // A late final for an earlier range must not clear a newer preview.
         if let span = provisionalSpan, span.overlaps(event.span) || span.end <= event.span.end {
             provisional = ""; provisionalSpan = nil
         }
-        guard !text.isEmpty else { return nil }
+        guard !text.isEmpty else { return (.empty, nil) }
         if overlapping.count == 1, let index = overlapping.first {
             let old = segments[index]
             // Final results are normally disjoint. A replay/revision of one range is one row.
             // Never combine distinct adjacent utterances simply because their text is identical.
             if old.japanese == text {
                 segments[index].span = AudioSpan(start: min(old.span.start, event.span.start), end: max(old.span.end, event.span.end))
-                return nil
+                return (.replay, nil)
             }
             // A partially overlapping final phrase is ambiguous. Keep the already-final text
             // unless the new result covers it or starts at the same time.
             guard event.span.start == old.span.start ||
-                    (event.span.start <= old.span.start && event.span.end >= old.span.end) else { return nil }
+                    (event.span.start <= old.span.start && event.span.end >= old.span.end) else { return (.ambiguous, nil) }
             segments[index].span = event.span
             segments[index].japanese = text
             segments[index].revision += 1
+            segments[index].translationAttempt = 0
             segments[index].translation = .pending
-            return token(for: segments[index])
+            return (.revision, token(for: segments[index]))
         }
         if !overlapping.isEmpty {
             // An authoritative wider final range replaces covered rows, not concatenated text.
-            guard overlapping.allSatisfy({ event.span.start <= segments[$0].span.start && event.span.end >= segments[$0].span.end }) else { return nil }
+            guard overlapping.allSatisfy({ event.span.start <= segments[$0].span.start && event.span.end >= segments[$0].span.end }) else { return (.ambiguous, nil) }
             for index in overlapping { indexByID.removeValue(forKey: segments[index].id) }
         }
         let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0)
@@ -150,7 +177,8 @@ struct Transcript: Sendable {
         // replacement shifts the suffix, so rebuild only that part.
         segments.replaceSubrange(overlapping, with: CollectionOfOne(row))
         for index in first..<segments.count { indexByID[segments[index].id] = index }
-        return token(for: row)
+        let decision: FinalDecision = overlapping.isEmpty ? .insertion : .replacement(removed: overlapping.count)
+        return (decision, token(for: row))
     }
     private func firstEnding(after time: Int64) -> Int {
         var low = 0, high = segments.count
@@ -161,12 +189,17 @@ struct Transcript: Sendable {
         }
         return low
     }
-    func token(for row: Segment) -> WorkToken? {
-        session.map { WorkToken(session: $0, segment: row.id, revision: row.revision) }
+    var latestSource: SourceToken? {
+        guard let session, let row = segments.last else { return nil }
+        return SourceToken(session: session, segment: row.id, revision: row.revision)
+    }
+    private func token(for row: Segment) -> WorkToken? {
+        session.map { WorkToken(session: $0, segment: row.id, revision: row.revision, attempt: row.translationAttempt) }
     }
     private func index(for token: WorkToken) -> Int? {
         guard session == token.session, let index = indexByID[token.segment],
-              segments[index].revision == token.revision else { return nil }
+              segments[index].revision == token.revision,
+              segments[index].translationAttempt == token.attempt else { return nil }
         return index
     }
     func matches(_ token: WorkToken) -> Bool { index(for: token) != nil }
@@ -179,7 +212,7 @@ struct Transcript: Sendable {
     }
     mutating func retry(_ id: UUID) -> WorkToken? {
         guard session != nil, let index = indexByID[id], case .failed = segments[index].translation else { return nil }
-        segments[index].revision += 1; segments[index].translation = .pending
+        segments[index].translationAttempt += 1; segments[index].translation = .pending
         return token(for: segments[index])
     }
 }
@@ -233,15 +266,27 @@ struct LatencyWindow: Sendable {
 
 struct RecognitionCounters: Sendable {
     private(set) var volatileCallbacks = 0
-    private(set) var finalCallbacks = 0
-    private(set) var acceptedFinals = 0
+    private(set) var insertions = 0
+    private(set) var revisions = 0
+    private(set) var replays = 0
+    private(set) var replacements = 0
+    private(set) var removedRows = 0
+    private(set) var emptyFinals = 0
+    private(set) var ambiguousFinals = 0
+    var acceptedFinals: Int { insertions + revisions + replacements }
+    var finalCallbacks: Int { acceptedFinals + replays + emptyFinals + ambiguousFinals }
     private(set) var latestAudioEnd: TimeInterval = 0
     private(set) var latestCallbackAt: TimeInterval?
-    mutating func record(_ event: RecognitionEvent, acceptedFinal: Bool, elapsed: TimeInterval?) {
-        if event.final {
-            finalCallbacks += 1
-            if acceptedFinal { acceptedFinals += 1 }
-        } else { volatileCallbacks += 1 }
+    mutating func record(_ event: RecognitionEvent, decision: FinalDecision?, elapsed: TimeInterval?) {
+        switch decision {
+        case .insertion: insertions += 1
+        case .revision: revisions += 1
+        case .replay: replays += 1
+        case .replacement(let count): replacements += 1; removedRows += count
+        case .empty: emptyFinals += 1
+        case .ambiguous: ambiguousFinals += 1
+        case nil: volatileCallbacks += 1
+        }
         latestAudioEnd = max(latestAudioEnd, Double(event.span.end) / 1_000_000)
         if let elapsed, elapsed.isFinite { latestCallbackAt = elapsed }
     }

@@ -21,6 +21,85 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(t.accept(event(id, 0, 150, "古い", false)))
         XCTAssertEqual(t.provisional, "")
     }
+    func testAdjacentOlderPreviewCannotOverwriteOrRevokeNewerText() {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 100, 200, "新しい発言です", false))
+        _ = t.accept(event(id, 0, 100, "古い発言です", false))
+        XCTAssertEqual(t.provisional, "新しい発言です")
+        _ = t.accept(event(id, 0, 100, "", false))
+        XCTAssertEqual(t.provisional, "新しい発言です")
+        _ = t.accept(event(id, 110, 210, "内容を修正", false))
+        XCTAssertEqual(t.provisional, "内容を修正")
+        _ = t.accept(event(id, 110, 210, "", false))
+        XCTAssertEqual(t.provisional, "")
+    }
+    func testTranslationRetryKeepsCurrentQuestionButRejectsEarlierAttempts() throws {
+        var t = Transcript(); let id = t.begin()
+        let original = try XCTUnwrap(t.accept(event(id, 0, 100, "確認できますか？")))
+        let question = try XCTUnwrap(t.latestSource)
+        XCTAssertTrue(t.complete(original, .failed("unavailable")))
+        let retry = try XCTUnwrap(t.retry(original.segment))
+        XCTAssertEqual(t.latestSource, question)
+        XCTAssertEqual(retry.revision, original.revision)
+        XCTAssertFalse(t.complete(original, .translated("旧")))
+        XCTAssertTrue(t.complete(retry, .failed("retry")))
+        let second = try XCTUnwrap(t.retry(original.segment))
+        XCTAssertFalse(t.complete(retry, .translated("旧")))
+        XCTAssertEqual(t.latestSource, question)
+        let corrected = try XCTUnwrap(t.accept(event(id, 0, 100, "再確認できますか？")))
+        XCTAssertNotEqual(t.latestSource, question)
+        XCTAssertFalse(t.complete(second, .translated("旧")))
+        XCTAssertTrue(t.complete(corrected, .translated("能再次确认吗？")))
+        let correctedSource = try XCTUnwrap(t.latestSource)
+        _ = t.accept(event(id, 100, 200, "次の発言"))
+        XCTAssertNotEqual(t.latestSource, correctedSource)
+        t.stop()
+        XCTAssertNil(t.latestSource)
+    }
+    func testFinalDecisionsExplainHistoryAndInvalidation() throws {
+        var t = Transcript(); let id = t.begin()
+        let first = t.ingest(event(id, 0, 100, "一"))
+        let a = try XCTUnwrap(first.translation)
+        XCTAssertTrue(first.latestChanged)
+        XCTAssertFalse(first.invalidatesWork)
+        _ = t.ingest(event(id, 100, 200, "二"))
+        let replay = t.ingest(event(id, 0, 100, "一"))
+        XCTAssertNil(replay.translation)
+        XCTAssertFalse(replay.latestChanged)
+        let merged = t.ingest(event(id, 0, 200, "一、二"))
+        XCTAssertTrue(merged.invalidatesWork)
+        XCTAssertTrue(merged.latestChanged)
+        XCTAssertFalse(t.matches(a))
+        XCTAssertEqual(t.events.finalCallbacks, 4)
+        XCTAssertEqual(t.events.acceptedFinals, 3)
+        XCTAssertEqual(t.events.insertions, 2)
+        XCTAssertEqual(t.events.replays, 1)
+        XCTAssertEqual(t.events.replacements, 1)
+        XCTAssertEqual(t.events.removedRows, 2)
+        XCTAssertEqual(t.segments.count, 1)
+        _ = t.ingest(event(id, 300, 400, "三"))
+        let late = t.ingest(event(id, 200, 300, "補足"))
+        XCTAssertFalse(late.latestChanged)
+        XCTAssertFalse(late.invalidatesWork)
+        let correction = t.ingest(event(id, 0, 200, "修正"))
+        XCTAssertTrue(correction.invalidatesWork)
+        XCTAssertFalse(correction.latestChanged)
+        _ = t.ingest(event(id, 150, 250, "曖昧"))
+        _ = t.ingest(event(id, 400, 450, "  "))
+        _ = t.ingest(event(UUID(), 0, 100, "旧会話"))
+        _ = t.ingest(event(id, 0, 0, "無効"))
+        XCTAssertEqual(t.events.revisions, 1)
+        XCTAssertEqual(t.events.ambiguousFinals, 1)
+        XCTAssertEqual(t.events.emptyFinals, 1)
+        XCTAssertEqual(t.events.acceptedFinals, 6)
+        XCTAssertEqual(t.events.finalCallbacks, 9)
+        XCTAssertEqual(t.segments.count, 3)
+        t.stop()
+        XCTAssertEqual(t.events.finalCallbacks, 9)
+        _ = t.begin()
+        XCTAssertEqual(t.events.finalCallbacks, 0)
+        XCTAssertEqual(t.events.removedRows, 0)
+    }
     func testShortPreviewsAppearBeforeTranslationAndFinalization() throws {
         var t = Transcript()
         let id = t.begin()
@@ -293,7 +372,7 @@ final class CoreTests: XCTestCase {
     }
     func testTranslationQueueFIFOAndConcurrency() {
         let session = UUID()
-        let tokens = (0..<5).map { _ in WorkToken(session: session, segment: UUID(), revision: 0) }
+        let tokens = (0..<5).map { _ in WorkToken(session: session, segment: UUID(), revision: 0, attempt: 0) }
         var queue = TranslationWorkQueue()
         for token in tokens { XCTAssertTrue(queue.enqueue(token)) }
         XCTAssertFalse(queue.enqueue(tokens[0]))
@@ -399,7 +478,7 @@ final class CoreTests: XCTestCase {
     func testTranslationBacklogSurvivesCompactionCancellationAndRestart() throws {
         var queue = TranslationWorkQueue()
         let id = UUID()
-        let tokens = (0..<5_000).map { _ in WorkToken(session: id, segment: UUID(), revision: 0) }
+        let tokens = (0..<5_000).map { _ in WorkToken(session: id, segment: UUID(), revision: 0, attempt: 0) }
         for token in tokens { XCTAssertTrue(queue.enqueue(token)) }
         for token in tokens.prefix(3000) {
             XCTAssertEqual(queue.next(), token)

@@ -1,4 +1,4 @@
-# KikuMeet 会议助手 · v0.2.3 (Build 7) 开发版
+# KikuMeet 会议助手 · v0.2.4 (Build 8) 开发版
 
 在 iPhone 上识别日语、显示简体中文翻译，并为定稿的提问和请求提供回答建议。只处理自己的练习或明确获准的音源。请勿上传客户会议、凭证或机密信息。
 
@@ -8,9 +8,9 @@
 
 ## 1. 当前版本
 
-`develop` 在 v0.2.2 的基础上修复诊断页编译错误，保留启动失败前的上一场记录，优化长历史查询、翻译队列和音频缓冲区。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
+`develop` 增加定稿处理明细，分离原文修订和翻译重试，修正资源取消与临时字幕时间判定。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
 
-[第 15 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52317648210) 在 iOS 26.5 模拟器通过 43 项测试。按第 4–6 节校验、重签和试用[未签名 IPA 压缩包](https://github.com/Xleia/KikuMeet/actions/runs/52317648210/artifacts/18060621366)。校验值及有效期见[构建记录](Docs/BUILD_RECORD.md)。iOS 27 真机、麦克风、USB 拔线、断网和长时间使用仍需验收。
+本版待 full 构建和[真机验收](Docs/DEVICE_CHECKLIST.md)。[第 15 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52317648210) 的 43 项模拟器测试及 IPA 均属于 v0.2.3，详见[构建记录](Docs/BUILD_RECORD.md)。安装前须核对提交、版本和构建号。
 
 ## 2. Windows 第一次准备
 
@@ -92,7 +92,7 @@ Get-Content .\device-validation.txt
 2. 打开 SideStore → My Apps（我的 App）→ `+`（导入本地 IPA，版本不同位置可能不同）。文件选择器中进入刚才的 Downloads/解压目录，选择 `Asakai.ipa`。或者在文件 App 共享菜单选择 SideStore（如果该版本提供）。
 3. 在 SideStore 内由你自行确认重签并安装。不要上传 Apple 账号、签名证书、配对文件或密钥到 GitHub、聊天、代码或任何第三方网站。若需要 Apple 账号，使用你已经在 SideStore 使用的个人账号，只在该 App 的合法签名流程中输入。
 4. 若系统提示未受信任，按指引检查设置 → 通用 → VPN 与设备管理 → 开发者 App，信任你的开发者签名；若系统要求开发者模式，在设置 → 隐私与安全 → 开发者模式开启并按提示重启。若已正常开启不必重复。
-5. 重签安装后，竖屏打开「KikuMeet 会议助手」，在「设置 → 关于」核对版本 `0.2.3 (7)`。启动及旋转时均不应自动收音。
+5. 重签安装后，竖屏打开「KikuMeet 会议助手」，在「设置 → 关于」核对版本 `0.2.4 (8)`。启动及旋转时均不应自动收音。
 6. 在 SideStore → My Apps 查看 KikuMeet 与 SideStore 自身剩余有效天数，按需提前刷新。
 
 截至核对日期，[Apple Personal Team 说明](https://developer.apple.com/help/account/basics/about-your-developer-account/) 规定免费个人开发账号通常每台设备最多 3 个 App，最多注册 10 个 App ID 和 3 台设备，相关有效期为 7 天；[SideStore FAQ](https://docs.sidestore.io/docs/faq.html) 说明 3 个 App 包含 SideStore 自身。实际可用名额、已安装版本、刷新策略、苹果限制随系统和账号状态变化，须在自己的 SideStore 里核实。配对文件失效（例如系统更新）时，按 SideStore 官方流程自行在个人 Windows 修复；不把它加入仓库。

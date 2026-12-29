@@ -72,7 +72,7 @@ final class DevicePipelineTests: XCTestCase {
         await MainActor.run {
             XCTAssertFalse(model.busy)
             XCTAssertEqual(model.translationStatus, .installed)
-            XCTAssertNil(model.translationError)
+            XCTAssertNil(model.translationResourceError)
         }
     }
 
@@ -81,14 +81,47 @@ final class DevicePipelineTests: XCTestCase {
         await model.prepareTranslationResources { throw AppFailure("测试错误") }
         await MainActor.run {
             XCTAssertFalse(model.busy)
-            XCTAssertNotNil(model.translationError)
+            XCTAssertNotNil(model.translationResourceError)
         }
         await model.prepareTranslationResources { .installed }
         await MainActor.run {
             XCTAssertFalse(model.busy)
-            XCTAssertNil(model.translationError)
+            XCTAssertNil(model.translationResourceError)
             XCTAssertEqual(model.translationStatus, .installed)
         }
+    }
+
+    @MainActor func testBackgroundCancelsSpeechPreparationAndIgnoresLateResult() async {
+        let model = MeetingModel()
+        let first = model.refreshResources(downloadSpeech: true, checkSpeech: {
+            XCTAssertTrue(model.checkingResources)
+            model.background()
+            XCTAssertFalse(model.busy)
+            if case .preparing = model.speechStatus { XCTFail("Cancelled check still appears active") }
+            let next = model.refreshResources(checkSpeech: { .installed }, checkTranslation: { .installed })
+            await next?.value
+            return .unavailable("obsolete")
+        }, checkTranslation: {
+            XCTFail("Obsolete speech check continued to the next stage")
+            return .unsupported
+        })
+        XCTAssertNotNil(first)
+        await first?.value
+        XCTAssertTrue(model.languageReady)
+        XCTAssertFalse(model.busy)
+        XCTAssertFalse(model.authorized)
+        XCTAssertEqual(model.phase, .idle)
+    }
+
+    @MainActor func testSuccessfulResourceRefreshClearsOldPreparationError() async {
+        let model = MeetingModel()
+        await model.prepareTranslationResources { throw AppFailure("unavailable") }
+        XCTAssertNotNil(model.translationResourceError)
+        let task = model.refreshResources(checkSpeech: { .installed }, checkTranslation: { .installed })
+        await task?.value
+        XCTAssertNil(model.translationResourceError)
+        XCTAssertTrue(model.languageReady)
+        XCTAssertFalse(model.busy)
     }
 
     @MainActor func testCancelledStartKeepsPreviousMeetingIdentity() async {
@@ -136,7 +169,7 @@ final class DevicePipelineTests: XCTestCase {
         await MainActor.run {
             XCTAssertFalse(model.translationStatus.isReady)
             XCTAssertFalse(model.languageReady)
-            XCTAssertNotNil(model.translationError)
+            XCTAssertNotNil(model.translationResourceError)
         }
         await model.prepareTranslationResources { .installed }
         await MainActor.run {

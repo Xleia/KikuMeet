@@ -1,5 +1,9 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-29 · v0.2.4 (8) 本地开发检查
+
+Windows 本地工程与共享 Scheme 一致性检查通过，Python 脚本测试 9 项通过。新增 3 项核心及 2 项 iOS 专用回归用例。当前环境没有 Swift 编译器，语法解析无法验证类型或执行 XCTest。待 full 构建后核对 34 项核心和 14 项 iOS 专用测试。未生成本版 IPA，真机验收仍待进行。
+
 ## 2026-12-28 · v0.2.3 (7)
 
 [第 15 次完整构建](https://github.com/Xleia/KikuMeet/actions/runs/52317648210/job/161803975152) 通过。来源为 `develop` 的 `d3e1f6d`，标准 `macos-26-intel` 运行器，Xcode 26.6，iOS 26.5 SDK。最低 iOS 26.0，Bundle ID `com.asakai.practice`。
