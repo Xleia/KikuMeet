@@ -117,7 +117,8 @@ import Combine
     // A one-off report never includes captions. Only an explicit rewrite includes the prior report.
     func reportRequest(style: SpeechStyle, rephrase: Bool) -> ExpressionRequest {
         let intro = MeetingPreparation(kind: preparation.kind, background: preparation.progress.isEmpty ? "" : preparation.background)
-        let context = self.context(preparation.summary, rows: [], grants: MeetingPermission(background: true), source: intro)
+        let context = self.context(preparation.topics.map(\.value).joined(separator: "\n"), rows: [],
+                                   grants: MeetingPermission(background: true), source: intro)
         return ExpressionRequest(input: preparation.topics.map(\.source).joined(separator: "\n"),
                                  style: style, previous: rephrase ? report?.text : nil, edit: rephrase ? .rephrase : nil,
                                  purpose: .report(preparation.topics.count), context: context)

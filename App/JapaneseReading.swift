@@ -16,25 +16,22 @@ struct ReadingUnit: Sendable {
     ]
     var kanji: Bool { word.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) } }
 
-    // Prefer the longest matching custom reading at each position. Only the gaps
-    // go through the tokenizer, so a domain term can span several system tokens.
+    var ruby: String {
+        if kanji { return kana ?? "？" }
+        if word.contains(where: { $0.isASCII && $0.isLetter }), let kana { return kana }
+        return " "
+    }
+
+    // Only annotate the original spelling. A Chinese alias has no Japanese ruby.
     static func units(_ text: String, custom: [GlossaryEntry]) -> [ReadingUnit] {
-        let words = custom.filter { !$0.reading.isEmpty && text.contains($0.term) && !$0.term.isEmpty }
-            .sorted { $0.term.count > $1.term.count }
-        guard !words.isEmpty else { return units(text) }
+        let spans = ITGlossary.readings(in: text, custom: custom)
+        guard !spans.isEmpty else { return units(text) }
         var result = [ReadingUnit]()
         var start = text.startIndex
-        var cursor = start
-        while cursor < text.endIndex {
-            guard let word = words.first(where: { text[cursor...].hasPrefix($0.term) }) else {
-                cursor = text.index(after: cursor)
-                continue
-            }
-            if start < cursor { result += units(String(text[start..<cursor])) }
-            let end = text.index(cursor, offsetBy: word.term.count)
-            result.append(ReadingUnit(word: String(text[cursor..<end]), kana: word.reading))
-            cursor = end
-            start = end
+        for (range, reading) in spans {
+            if start < range.lowerBound { result += units(String(text[start..<range.lowerBound])) }
+            result.append(ReadingUnit(word: String(text[range]), kana: reading))
+            start = range.upperBound
         }
         if start < text.endIndex { result += units(String(text[start...])) }
         return result
@@ -138,7 +135,7 @@ struct JapaneseReading: View {
                         let item = units[i]
                         let hide = mode == .hard && ReadingUnit.familiar.contains(item.word)
                         VStack(spacing: 1) {
-                            Text(hide || !item.kanji ? " " : (item.kana ?? "？"))
+                            Text(hide ? " " : item.ruby)
                                 .font(.system(size: size * CGFloat(rubyScale) * 0.5))
                                 .lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(accent)
                             Text(item.word).font(.system(size: size, weight: .semibold))
@@ -177,7 +174,7 @@ struct ReadingSettings: View {
             Stepper("日语正文 \(Int(fontSize)) pt", value: $fontSize, in: 16...38, step: 1)
             Stepper("假名 \(Int((rubyScale*100).rounded()))%", value: $rubyScale, in: 0.8...1.6, step: 0.1)
             Toggle("始终显示中文回译", isOn: $back)
-            Text("读音由设备估算，仅难词模式会隐藏常用词注音。问号表示读音未确认，专名请自行核对。").font(.footnote)
+            Text("读音优先采用自定义与内置术语，其他词由设备估算。仅难词模式会隐藏常用词注音。问号表示读音未确认，专名请自行核对。").font(.footnote)
         }
     }
 }

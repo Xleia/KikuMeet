@@ -1,4 +1,4 @@
-# KikuMeet 会议助手 · v0.3.2 开发版
+# KikuMeet 会议助手 · v0.3.3 开发版
 
 在 iPhone 上识别日语、显示简体中文翻译，并为定稿的提问和请求提供回答建议。只处理自己的练习或明确获准的音源。请勿上传客户会议、凭证或机密信息。
 
@@ -6,12 +6,13 @@
 - **我想说**　在「会议」页手动生成自然职场日语，支持假名、回译、改写和全屏照读。默认使用本地翻译，选用外部服务请先读[配置与验收说明](Docs/V030_DEVELOPMENT.md)。
 - **开始会议**　竖屏准备语言资源、选择音源并确认授权。横屏自动显示历史和当前字幕，旋转不会启动麦克风。结束后可回看，字幕只保存在内存中。
 - **暂停与续会**　点「暂停」保留本场，点「继续」重新核验原音源，红色方块用于确认结束。后台及锁屏默认暂停，详见[连续会议手册与待验收清单](Docs/V032_DEVELOPMENT.md)。
+- **IT 术语**　在「设置」或会议页「Aa」打开[IT 术语词库](Docs/V033_DEVELOPMENT.md)，按 11 类查阅 600 个词条。可以搜索中文、日语、假名和缩写，查看会议例句或自定义词条。
 - **调整显示**　在设置或快捷设置中切换双语、仅日语或仅中文。术语可独立控制字幕提示和 AI 生成，原始字幕与正式译文保持原样。
 - **开发入口**　[架构与数据流](Docs/ARCHITECTURE.md) · [v0.2.2 功能说明](Docs/V022_DEVELOPMENT.md) · [路线图](Docs/ROADMAP.md) · [真机验收](Docs/DEVICE_CHECKLIST.md)。本地检查命令见第 8 节。
 
 ## 1. 当前版本
 
-当前为 v0.3.2 独立开发分支，基于 v0.3.1 增加暂停、续会、中断标记与本场可选后台采集。暂未运行本版 iOS 构建。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
+当前为 v0.3.3 独立开发分支，基于 v0.3.2 扩充中日双向 IT 词库，优化检索、字幕提示、照读与生成时的术语匹配。暂未运行本版 iOS 构建。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
 
 **以下链接仅对应已构建的 v0.3.0。** [第 18 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52471015099)通过，模拟器 58 项测试通过，真机验收待执行。[下载未签名 IPA 压缩包](https://github.com/Xleia/KikuMeet/actions/runs/52471015099/artifacts/18124022313)后按[构建记录](Docs/BUILD_RECORD.md)核对摘要，解压后用 SideStore 重签安装。
 
@@ -67,7 +68,7 @@ Git 首次提交若提示身份未设置，使用自己的 GitHub 提交昵称�
 
 ### 下载、解压和 SHA-256 核对
 
-以下文件名适用于 v0.3.2 构建完成后。v0.3.0 及更早版本仍使用 `Asakai.ipa`。
+以下文件名适用于 v0.3.3 构建完成后。v0.3.0 及更早版本仍使用 `Asakai.ipa`。
 
 在 Windows 下载目录打开 PowerShell。如果浏览器在文件名后加了 `(1)` 等序号，把下方 ZIP 文件名换成本次下载的实际名称。
 
@@ -78,26 +79,26 @@ $dest = "Asakai-unsigned-$(Get-Date -Format yyyyMMdd-HHmmss)"
 Expand-Archive -LiteralPath .\Asakai-unsigned.zip -DestinationPath $dest
 Set-Location -LiteralPath $dest
 Get-ChildItem -Recurse
-$expected = ((Get-Content -Raw .\KikuMeet-v0.3.2.ipa.sha256) -split '\s+')[0]
-$actual = (Get-FileHash -Algorithm SHA256 .\KikuMeet-v0.3.2.ipa).Hash
+$expected = ((Get-Content -Raw .\KikuMeet-v0.3.3.ipa.sha256) -split '\s+')[0]
+$actual = (Get-FileHash -Algorithm SHA256 .\KikuMeet-v0.3.3.ipa).Hash
 if ($expected -ne $actual) { throw 'IPA SHA-256 校验失败，请重新下载' }
 $actual
 Get-Content .\device-validation.txt
 ```
 
-核对 `device-validation.txt` 中的构建模式、提交和版本。上面的命令比较内层 IPA 与同包的校验文件。[构建记录](Docs/BUILD_RECORD.md) 中的外层摘要对应整个下载 ZIP，请与第一条命令输出的外层文件摘要核对。**只把 KikuMeet-v0.3.2.ipa 导入 SideStore，保留 IPA 的原始压缩格式。**
+核对 `device-validation.txt` 中的构建模式、提交和版本。上面的命令比较内层 IPA 与同包的校验文件。[构建记录](Docs/BUILD_RECORD.md) 中的外层摘要对应整个下载 ZIP，请与第一条命令输出的外层文件摘要核对。**只把 KikuMeet-v0.3.3.ipa 导入 SideStore，保留 IPA 的原始压缩格式。**
 
 ## 5. 在 iPhone 文件 App 中找到 IPA，并用 SideStore 重签
 
-建议直接在个人 iPhone 的 Safari 登录自己的 GitHub（私有仓库），打开同一个 Actions 运行详情，下载 `Asakai-unsigned`。Safari 下载目录通常在“文件”→“浏览”→ iCloud Drive/我的 iPhone → Downloads/下载；以 Safari 下载列表实际位置为准。点击外层 ZIP 自动解压，打开解压文件夹，确认看得到 `KikuMeet-v0.3.2.ipa`（不是 `.zip` 或 `.app`）。也可以把 Windows 已校验的 IPA 经自己的 iCloud Drive 或其它已获准的个人文件传输方式复制到 iPhone 的文件 App；不使用客户电脑、客户 Teams 或公用上传站。
+建议直接在个人 iPhone 的 Safari 登录自己的 GitHub（私有仓库），打开同一个 Actions 运行详情，下载 `Asakai-unsigned`。Safari 下载目录通常在“文件”→“浏览”→ iCloud Drive/我的 iPhone → Downloads/下载；以 Safari 下载列表实际位置为准。点击外层 ZIP 自动解压，打开解压文件夹，确认看得到 `KikuMeet-v0.3.3.ipa`（不是 `.zip` 或 `.app`）。也可以把 Windows 已校验的 IPA 经自己的 iCloud Drive 或其它已获准的个人文件传输方式复制到 iPhone 的文件 App；不使用客户电脑、客户 Teams 或公用上传站。
 
 你已经安装 SideStore，原则上不必重新初装。按 [SideStore 官方安装指引](https://docs.sidestore.io/docs/installation/install.html) 和当前安装版本核对：
 
 1. 连接 Wi-Fi；按你当前 SideStore 版本启用其本地 VPN（官方当前指引为 LocalDevVPN，旧版可能不同）。
-2. 打开 SideStore → My Apps（我的 App）→ `+`（导入本地 IPA，版本不同位置可能不同）。文件选择器中进入刚才的 Downloads/解压目录，选择 `KikuMeet-v0.3.2.ipa`。或者在文件 App 共享菜单选择 SideStore（如果该版本提供）。
+2. 打开 SideStore → My Apps（我的 App）→ `+`（导入本地 IPA，版本不同位置可能不同）。文件选择器中进入刚才的 Downloads/解压目录，选择 `KikuMeet-v0.3.3.ipa`。或者在文件 App 共享菜单选择 SideStore（如果该版本提供）。
 3. 在 SideStore 内由你自行确认重签并安装。不要上传 Apple 账号、签名证书、配对文件或密钥到 GitHub、聊天、代码或任何第三方网站。若需要 Apple 账号，使用你已经在 SideStore 使用的个人账号，只在该 App 的合法签名流程中输入。
 4. 若系统提示未受信任，按指引检查设置 → 通用 → VPN 与设备管理 → 开发者 App，信任你的开发者签名；若系统要求开发者模式，在设置 → 隐私与安全 → 开发者模式开启并按提示重启。若已正常开启不必重复。
-5. 重签安装后，竖屏打开「KikuMeet 会议助手」，在「设置 → 关于」核对版本 `v0.3.2`。在「设置 → 性能诊断」可核对完整构建号 `0.3.2 (11)`。启动及旋转时均不应自动收音。
+5. 重签安装后，竖屏打开「KikuMeet 会议助手」，在「设置 → 关于」核对版本 `v0.3.3`。在「设置 → 性能诊断」可核对完整构建号 `0.3.3 (12)`。启动及旋转时均不应自动收音。
 6. 在 SideStore → My Apps 查看 KikuMeet 与 SideStore 自身剩余有效天数，按需提前刷新。
 
 截至核对日期，[Apple Personal Team 说明](https://developer.apple.com/help/account/basics/about-your-developer-account/) 规定免费个人开发账号通常每台设备最多 3 个 App，最多注册 10 个 App ID 和 3 台设备，相关有效期为 7 天；[SideStore FAQ](https://docs.sidestore.io/docs/faq.html) 说明 3 个 App 包含 SideStore 自身。实际可用名额、已安装版本、刷新策略、苹果限制随系统和账号状态变化，须在自己的 SideStore 里核实。配对文件失效（例如系统更新）时，按 SideStore 官方流程自行在个人 Windows 修复；不把它加入仓库。

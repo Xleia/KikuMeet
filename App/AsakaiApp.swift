@@ -71,6 +71,23 @@ private struct SizePicker: View {
         }
     }
 }
+// Audio meters publish independently of caption changes. Only match newly displayed text.
+private struct GlossaryHints: View, Equatable {
+    let text: String
+    let custom: Data
+    var body: some View {
+        let entries = ITGlossary.matches(in: text, custom: ITGlossary.decode(custom))
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("IT 术语提示").font(.headline)
+                ForEach(entries) { entry in
+                    Text(entry.displayName + " · " + entry.meaning).font(.subheadline).textSelection(.enabled)
+                }
+            }.panel()
+        }
+    }
+}
+
 struct MeetingView: View {
     @ObservedObject var model: MeetingModel
     @ObservedObject private var assistant: MeetingAssistant
@@ -109,7 +126,6 @@ struct MeetingView: View {
     @AppStorage("v022.captionLanguage") private var captionLanguage: CaptionLanguage = .both
     @AppStorage("v022.customGlossary") private var customGlossary = Data()
 
-    private var localTerms: [GlossaryEntry] { ITGlossary.decode(customGlossary) }
     private var scheme: ColorScheme? { appearance == "dark" ? .dark : appearance == "light" ? .light : nil }
     private var active: Bool { model.phase != .idle }
     private var hasHistory: Bool { model.meetingStartedAt != nil || !model.transcript.segments.isEmpty }
@@ -160,9 +176,9 @@ struct MeetingView: View {
         }
         .onChange(of: assistant.count) { _, _ in writer.cancel() }
         .onChange(of: assistant.preference) { _, _ in writer.cancel() }
-        .onChange(of: assistant.useBuiltIns) { _, _ in writer.cancel() }
+        .onChange(of: assistant.useBuiltIns) { _, _ in assistant.cancelReport(); writer.cancel() }
         .onChange(of: writer.serviceRevision) { _, _ in assistant.revoke() }
-        .onChange(of: customGlossary) { _, _ in assistant.invalidateAnswer(); writer.cancel() }
+        .onChange(of: customGlossary) { _, _ in assistant.cancelReport(); assistant.invalidateAnswer(); writer.cancel() }
         .onChange(of: writer.style) { _, _ in assistant.invalidateAnswer() }
         .onChange(of: writer.speed) { _, _ in assistant.invalidateAnswer() }
         .onChange(of: model.meetingID) { _, _ in
@@ -393,6 +409,7 @@ struct MeetingView: View {
             Button("快捷设置 · 后台采集与 AI 授权") { tool = .quick }
             Button("全部历史字幕") { tool = .history }
             Button("智能回答与术语") { tool = .phrases }
+            Button("IT 术语词库") { tool = .glossary }
             Button("AI 服务") { tool = .ai }
             Button("结束并清空本场", role: .destructive) { confirmClear = true }
                 .disabled(!hasHistory && !active && !writer.hasWork && assistant.preparation.fields.isEmpty)
@@ -616,13 +633,7 @@ struct MeetingView: View {
     }
     @ViewBuilder private var terms: some View {
         let text = model.transcript.provisional.isEmpty ? (model.transcript.segments.last?.japanese ?? "") : model.transcript.provisional
-        let entries = ITGlossary.matches(in: text, custom: localTerms)
-        if !entries.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("IT 术语提示").font(.headline)
-                ForEach(entries) { entry in Text("\(entry.term)（\(entry.reading)）：\(entry.meaning)").font(.caption) }
-            }.panel()
-        }
+        GlossaryHints(text: text, custom: customGlossary).equatable()
     }
     private var appearancePicker: some View {
         Picker("外观", selection: $appearance) {
@@ -753,7 +764,7 @@ struct MeetingView: View {
         case .quick: quick
         case .resources: Resources(model: model)
         case .history: HistorySheet(model: model, jpSize: jpSize, zhSize: zhSize, language: captionLanguage)
-        case .glossary: GlossaryView(data: $customGlossary)
+        case .glossary: GlossaryView(data: $customGlossary, meeting: model)
         case .diagnostics: DiagnosticsView(model: model)
         case .meter: MeterTool(initial: model.kind)
         case .demo: DemoTool()
@@ -1097,133 +1108,6 @@ struct DiagnosticsView: View {
                 ToolbarItem(placement: .cancellationAction) { MeetingControls(model: model) }
                 ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
             }
-        }
-    }
-}
-
-private struct GlossaryDraft: Identifiable {
-    let id = UUID()
-    let original: String?
-    let entry: GlossaryEntry
-}
-private struct GlossaryView: View {
-    @Binding var data: Data
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var draft: GlossaryDraft?
-    private var custom: [GlossaryEntry] { ITGlossary.decode(data) }
-    private func matching(_ items: [GlossaryEntry]) -> [GlossaryEntry] {
-        items.filter { query.isEmpty || $0.term.localizedCaseInsensitiveContains(query) ||
-            $0.reading.localizedCaseInsensitiveContains(query) || $0.meaning.localizedCaseInsensitiveContains(query) ||
-            ($0.aliases ?? "").localizedCaseInsensitiveContains(query) }
-    }
-    private func store(_ entries: [GlossaryEntry]) -> String? {
-        guard let encoded = ITGlossary.encode(entries) else { return "保存失败，请重试。" }
-        data = encoded; return nil
-    }
-    private func save(_ entry: GlossaryEntry, original: String?) -> String? {
-        guard let normalized = ITGlossary.normalized(entry) else {
-            return "请输入有效术语及中文释义（术语最多 80 字、释义 240 字）。"
-        }
-        var entries = custom.filter { $0.term != original }
-        guard !entries.contains(where: { $0.term == normalized.term }) else { return "已存在同名自定义词条，请编辑原词条。" }
-        guard entries.count < 100 else { return "最多保存 100 条自定义术语。" }
-        entries.append(normalized)
-        return store(entries)
-    }
-    private func row(_ entry: GlossaryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(entry.term).font(.headline).foregroundStyle(.primary)
-            if !entry.reading.isEmpty { Text(entry.reading).font(.caption).foregroundStyle(.secondary) }
-            Text(entry.meaning).foregroundStyle(.primary)
-            if !entry.synonyms.isEmpty { Text(entry.synonyms.joined(separator: "、")).font(.caption) }
-            if entry.allowGeneration == true { Label("允许匹配后发送", systemImage: "checkmark.shield").font(.caption).foregroundStyle(accent) }
-        }
-    }
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("自定义术语（\(custom.count)/100）") {
-                    if custom.isEmpty { Text("点右上角 + 添加已获准保存的术语。").font(.footnote).foregroundStyle(.secondary) }
-                    ForEach(matching(custom)) { entry in
-                        Button {
-                            draft = .init(original: entry.term, entry: entry)
-                        } label: { row(entry) }.buttonStyle(.plain)
-                            .swipeActions {
-                                Button("删除", role: .destructive) {
-                                    _ = store(custom.filter { $0.term != entry.term })
-                                }
-                            }
-                    }
-                }
-                Section("内置词库") {
-                    let customNames = Set(custom.map(\.term))
-                    ForEach(matching(ITGlossary.entries.filter { !customNames.contains($0.term) })) { entry in
-                        Button {
-                            draft = .init(original: nil, entry: entry)
-                        } label: { row(entry) }.buttonStyle(.plain)
-                    }
-                }
-                Section {
-                    Text("点击内置术语可添加自定义释义。同名自定义词条优先，删除后恢复内置释义。字幕提示与 AI 生成独立设置。启用生成后，仅匹配的词条、读音及释义会随生成请求外发。只添加获准保存的通用词汇；不要输入客户机密。").font(.footnote)
-                }
-            }.navigationTitle("IT 术语词库")
-                .searchable(text: $query, prompt: "日语／假名／中文")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            draft = .init(original: nil, entry: .init(term: "", reading: "", meaning: ""))
-                        } label: { Image(systemName: "plus") }.accessibilityLabel("添加术语")
-                    }
-                }
-                .sheet(item: $draft) { item in
-                    GlossaryEditor(draft: item) { entry in save(entry, original: item.original) }
-                }
-        }
-    }
-}
-private struct GlossaryEditor: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var term: String
-    @State private var reading: String
-    @State private var meaning: String
-    @State private var aliases: String
-    @State private var showHint: Bool
-    @State private var forGeneration: Bool
-    @State private var error: String?
-    let onSave: (GlossaryEntry) -> String?
-    init(draft: GlossaryDraft, onSave: @escaping (GlossaryEntry) -> String?) {
-        _term = State(initialValue: draft.entry.term)
-        _reading = State(initialValue: draft.entry.reading)
-        _meaning = State(initialValue: draft.entry.meaning)
-        _aliases = State(initialValue: draft.entry.aliases ?? "")
-        _showHint = State(initialValue: draft.entry.showInCaptions ?? true)
-        _forGeneration = State(initialValue: draft.entry.allowGeneration ?? false)
-        self.onSave = onSave
-    }
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("日语术语", text: $term)
-                TextField("假名（可选）", text: $reading)
-                TextField("中文释义", text: $meaning, axis: .vertical)
-                TextField("中日同义词，用逗号分隔", text: $aliases, axis: .vertical)
-                Toggle("字幕释义提示", isOn: $showHint)
-                Toggle("允许 AI 生成时发送匹配词条", isOn: $forGeneration)
-                Text("命中原词、读音、中文释义或同义词时发送日语、读音和中文释义。只添加允许使用的通用术语。").font(.footnote)
-                if let error { Text(error).foregroundStyle(.orange).font(.caption) }
-            }.navigationTitle("术语编辑").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("保存") {
-                            error = onSave(.init(term: term, reading: reading, meaning: meaning, aliases: aliases,
-                                                 showInCaptions: showHint, allowGeneration: forGeneration))
-                            if error == nil { dismiss() }
-                        }.disabled(aliases.count > 240 || ITGlossary.normalized(.init(term: term, reading: reading, meaning: meaning)) == nil)
-                    }
-                }
         }
     }
 }

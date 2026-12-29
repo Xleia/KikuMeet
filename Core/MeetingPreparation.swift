@@ -78,10 +78,12 @@ struct GenerationContext: Equatable, Sendable {
                      builtIns: Bool, preferences: String) -> Self {
         let background = grants.background ? preparation.summary : ""
         let lines = grants.captions ? recent.suffix(counts.contains(count) ? count : 5).map(\.japanese) : []
-        let source = ([input, background] + lines).joined(separator: "\n")
+        // Field labels like 今日计划 are UI text, never signals for term selection.
+        let values = grants.background ? preparation.fields.map(\.value) : []
+        let source = ([input] + values + lines).joined(separator: "\n")
         let terms = ITGlossary.generationMatches(in: source, custom: custom, builtIns: builtIns)
         return Self(preparation: background, captions: lines,
-                    terms: terms.map { $0.meaning + " → " + $0.term + ($0.reading.isEmpty ? "" : "（" + $0.reading + "）") },
+                    terms: terms.map { $0.meaning + " → " + $0.displayName },
                     preferences: String(preferences.prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
