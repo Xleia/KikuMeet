@@ -1,16 +1,17 @@
-# KikuMeet 会议助手 · v0.2.4 (Build 8) 开发版
+# KikuMeet 会议助手 · v0.3.0 (Build 9) 开发版
 
 在 iPhone 上识别日语、显示简体中文翻译，并为定稿的提问和请求提供回答建议。只处理自己的练习或明确获准的音源。请勿上传客户会议、凭证或机密信息。
 
+- **我想说**　在「会议」页手动生成自然职场日语，支持假名、回译、改写和全屏照读。默认使用本地翻译，选用外部服务请先读[配置与验收说明](Docs/V030_DEVELOPMENT.md)。
 - **开始会议**　竖屏准备语言资源、选择音源并确认授权。横屏自动显示历史和当前字幕，旋转不会启动麦克风。停止后可回看，字幕只保存在内存中。
 - **调整显示**　在设置或快捷设置中切换双语、仅日语或仅中文。自定义术语只提供释义，不改写识别或译文。
 - **开发入口**　[架构与数据流](Docs/ARCHITECTURE.md) · [v0.2.2 功能说明](Docs/V022_DEVELOPMENT.md) · [路线图](Docs/ROADMAP.md) · [真机验收](Docs/DEVICE_CHECKLIST.md)。本地检查命令见第 8 节。
 
 ## 1. 当前版本
 
-`develop` 增加定稿处理明细，分离原文修订和翻译重试，修正资源取消与临时字幕时间判定。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
+`develop` 新增日语表达助手、横竖屏分区和可选的 OpenAI 兼容服务。会前准备计划在 v0.3.1 实施。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
 
-[第 16 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52445998272)已通过，来自 `develop` 的 `83f83ae`。iOS 26.5 模拟器共 48 项测试通过。可[下载未签名 IPA 压缩包](https://github.com/Xleia/KikuMeet/actions/runs/52445998272/artifacts/18113347704)，按[构建记录](Docs/BUILD_RECORD.md)核对摘要，再用 SideStore 重签安装。本版待[真机验收](Docs/DEVICE_CHECKLIST.md)，尚未合并到 `main`。
+上一版 v0.2.4 的第 16 次构建仅用于回归对照。当前进度见[路线图](Docs/ROADMAP.md)和[构建记录](Docs/BUILD_RECORD.md)。
 
 ## 2. Windows 第一次准备
 
@@ -92,7 +93,7 @@ Get-Content .\device-validation.txt
 2. 打开 SideStore → My Apps（我的 App）→ `+`（导入本地 IPA，版本不同位置可能不同）。文件选择器中进入刚才的 Downloads/解压目录，选择 `Asakai.ipa`。或者在文件 App 共享菜单选择 SideStore（如果该版本提供）。
 3. 在 SideStore 内由你自行确认重签并安装。不要上传 Apple 账号、签名证书、配对文件或密钥到 GitHub、聊天、代码或任何第三方网站。若需要 Apple 账号，使用你已经在 SideStore 使用的个人账号，只在该 App 的合法签名流程中输入。
 4. 若系统提示未受信任，按指引检查设置 → 通用 → VPN 与设备管理 → 开发者 App，信任你的开发者签名；若系统要求开发者模式，在设置 → 隐私与安全 → 开发者模式开启并按提示重启。若已正常开启不必重复。
-5. 重签安装后，竖屏打开「KikuMeet 会议助手」，在「设置 → 关于」核对版本 `0.2.4 (8)`。启动及旋转时均不应自动收音。
+5. 重签安装后，竖屏打开「KikuMeet 会议助手」，在「设置 → 关于」核对版本 `0.3.0 (9)`。启动及旋转时均不应自动收音。
 6. 在 SideStore → My Apps 查看 KikuMeet 与 SideStore 自身剩余有效天数，按需提前刷新。
 
 截至核对日期，[Apple Personal Team 说明](https://developer.apple.com/help/account/basics/about-your-developer-account/) 规定免费个人开发账号通常每台设备最多 3 个 App，最多注册 10 个 App ID 和 3 台设备，相关有效期为 7 天；[SideStore FAQ](https://docs.sidestore.io/docs/faq.html) 说明 3 个 App 包含 SideStore 自身。实际可用名额、已安装版本、刷新策略、苹果限制随系统和账号状态变化，须在自己的 SideStore 里核实。配对文件失效（例如系统更新）时，按 SideStore 官方流程自行在个人 Windows 修复；不把它加入仓库。
@@ -113,7 +114,7 @@ Get-Content .\device-validation.txt
 
 ### D. 实时字幕（先读自己的练习）
 
-在首页选「手机麦克风」，勾选音源授权，点「开始会议」。朗读[三句练习](Docs/DEVICE_CHECKLIST.md)，中间停顿。默认开启「快速日语字幕」，临时日语可随识别修正。停止后在「设置 → 性能诊断」查看首次出字和定稿延迟。
+在首页点音源名称选「内置麦克风」，勾选音源授权，点「开始会议」。朗读[三句练习](Docs/DEVICE_CHECKLIST.md)，中间停顿。默认开启「快速日语字幕」，临时日语可随识别修正。停止后在「设置 → 性能诊断」查看首次出字和定稿延迟。
 
 「快速中文翻译（实验）」默认关闭。开启后，临时译文可能漏掉句尾否定，只有定稿才进入历史或生成回答。回答默认显示「待确认」，仅在事实成立时使用「肯定」或「婉拒」。锁定后可继续听下一句，同时保留原问题和回答。
 
@@ -191,4 +192,4 @@ python -m unittest discover -s Scripts -p 'test_*.py' -v
 
 可选 WSL Linux + Swift 6.2+，或 Mac 终端，运行 `swift test`、`swift build -c release`，测试纯逻辑；Windows 上仅 VS Code 不能构建 iOS App。Mac 用户可以 `open Asakai.xcodeproj` 选择共享 `Asakai` scheme，运行模拟器测试，或 `export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer` 后 `bash Scripts/build_device.sh`。真机签名不在工程自动构建范围内。
 
-源代码未设置任何网络服务实现。以后若经单独授权接入文本服务，参考 `TextTranslationService` 接口，须另做授权、数据最小化和隐私审查；不要直接发送音频或未授权的字幕。
+会议语音、字幕翻译和固定回答保持本地处理。仅「我想说」可按用户配置向指定 HTTPS 服务发送手动输入及改写内容。测试连接使用合成短句，模型列表和测试均需确认。API Key 只在手机内填写。
