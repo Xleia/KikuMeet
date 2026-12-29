@@ -29,6 +29,7 @@
 | v0.2.2 (6) | 模拟器编译失败 | [第 12 次运行](https://github.com/Xleia/KikuMeet/actions/runs/52261806957) 核心测试通过，诊断页 P95 字符串插值缺少右括号，未打包 |
 | v0.2.3 (7) | develop 稳定性修复 | [代码提交](https://github.com/Xleia/KikuMeet/commit/d2ca0eadb0201c5667880145817006801a2ade9d) 修复诊断页、启动失败时丢失历史、状态判断、字幕索引及音频缓冲。详见[构建记录](BUILD_RECORD.md) |
 | v0.2.4 (8) | 已提交 develop，已构建，待真机验收 | [83f83ae](https://github.com/Xleia/KikuMeet/commit/83f83ae310aaa36aa17da8c1f02e65ed02f48e77) 包含定稿分类诊断、翻译重试与选句隔离、资源复查、临时字幕顺序保护、首页和双栏布局优化。[第 16 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52445998272)通过 |
+| v0.3.0 (9) | 已提交 develop，已构建，待真机验收 | [086ae2c](https://github.com/Xleia/KikuMeet/commit/086ae2c68dffc3d41600bd110c9989e19c55469d) 完成「我想说」、可选文字服务和分区布局。[第 18 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52471015099)通过，IPA 已复核 |
 
 `main` 保持 v0.2.1。当前开发版为 [v0.3.0 (9)](V030_DEVELOPMENT.md)，真机验收待执行。
 

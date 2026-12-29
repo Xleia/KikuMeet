@@ -1,5 +1,24 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-29 · v0.3.0 (9)
+
+[第 18 次完整构建](https://github.com/Xleia/KikuMeet/actions/runs/52471015099/job/162322441937) 已通过，来源为 `develop` 的 [086ae2c](https://github.com/Xleia/KikuMeet/commit/086ae2c68dffc3d41600bd110c9989e19c55469d)，运行器为 `macos-26-intel`，Xcode 26.6。此前[第 17 次构建](https://github.com/Xleia/KikuMeet/actions/runs/52470111681)在假名模块编译时失败，已修复地区标识类型和中译日资源准备的并发警告。
+
+| 范围 | 结果 |
+|---|---|
+| Windows 本地 | 工程和共享 Scheme 一致，Python 测试 9 项通过，Swift 语法树解析与差异格式检查通过 |
+| Actions 工程及脚本 | 工程、plist、共享 Scheme 及 9 项 Python 测试通过 |
+| SwiftPM | 34 项核心回归与 5 项表达逻辑测试通过 |
+| iOS 26.5 模拟器，iPhone 17 Pro Max | 58 项通过，0 失败。包含上述 39 项、14 项设备管线测试和 5 项表达助手测试 |
+| iPhoneOS Release | 下载后再次校验。版本 0.3.0 (9)，Bundle ID 为 `com.asakai.practice`，最低 iOS 26.0，arm64 真机未签名，ZIP 和 IPA 结构、CRC、摘要、构建模式与提交均匹配 |
+
+[下载 Asakai-unsigned.zip](https://github.com/Xleia/KikuMeet/actions/runs/52471015099/artifacts/18124022313)（2027-01-05 07:27 UTC 到期）。
+
+- ZIP SHA-256 为 `5f2081b8b601c7f84a1cc24a1373feb16dc5120010d181aa59c56bf26b6e3b06`
+- IPA SHA-256 为 `b8303d6ac3393f1ce641a5270ac5eb43ec3d30e4605a9d41d79251c01edcaca1`
+
+现有 `DevicePipelineTests.swift:118` 仍有 Swift 6 并发警告。Xcode 另提示未引入 App Intents，跳过相关元数据提取。自动测试使用自拟输入和模拟响应，未连真实中转，也未验证真机 USB、键盘、屏幕布局、假名准确度、速度或日语质量。参见[配置与真机清单](V030_DEVELOPMENT.md)及[60 条练习](V030_JAPANESE_CASES.md)。未合并至 `main`。
+
 ## 2026-12-29 · v0.2.4 (8)
 
 [第 16 次完整构建](https://github.com/Xleia/KikuMeet/actions/runs/52445998272/job/162240256635) 通过。来源为 `develop` 的 [83f83ae](https://github.com/Xleia/KikuMeet/commit/83f83ae310aaa36aa17da8c1f02e65ed02f48e77)，使用 `macos-26-intel`、Xcode 26.6 和 iOS 26.5 SDK。尚未合并到 `main`。

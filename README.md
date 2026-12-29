@@ -11,7 +11,7 @@
 
 `develop` 新增日语表达助手、横竖屏分区和可选的 OpenAI 兼容服务。会前准备计划在 v0.3.1 实施。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
 
-上一版 v0.2.4 的第 16 次构建仅用于回归对照。当前进度见[路线图](Docs/ROADMAP.md)和[构建记录](Docs/BUILD_RECORD.md)。
+[第 18 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52471015099)通过，模拟器 58 项测试通过，真机验收待执行。[下载未签名 IPA 压缩包](https://github.com/Xleia/KikuMeet/actions/runs/52471015099/artifacts/18124022313)后按[构建记录](Docs/BUILD_RECORD.md)核对摘要，解压后用 SideStore 重签安装。
 
 ## 2. Windows 第一次准备
 
