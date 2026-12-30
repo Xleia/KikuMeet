@@ -92,6 +92,7 @@ struct SaveMeetingView: View {
 }
 
 struct MeetingArchiveView: View {
+    let writer: ExpressionModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var query = ""
@@ -185,7 +186,7 @@ struct MeetingArchiveView: View {
                     Group {
                         if let date = record.date {
                             NavigationLink {
-                                SavedMeetingDetail(id: record.id, query: query)
+                                SavedMeetingDetail(id: record.id, writer: writer, query: query)
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(verbatim: record.title).font(.headline).lineLimit(2)
@@ -244,6 +245,7 @@ struct MeetingArchiveView: View {
 
 private struct SavedMeetingDetail: View {
     let id: UUID
+    let writer: ExpressionModel
     @State var query: String
     @State private var meeting: SavedMeeting?
     @State private var failed = false
@@ -284,7 +286,7 @@ private struct SavedMeetingDetail: View {
         }
         .navigationTitle("会议详情").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showDigest) {
-            if let meeting { MeetingDigestView(lines: meeting.lines) }
+            if let meeting { MeetingDigestView(lines: meeting.lines, writer: writer) }
         }
         .onChange(of: phase) { _, value in
             if value != .active { showDigest = false }

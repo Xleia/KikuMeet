@@ -7,10 +7,10 @@ divider position. Use --legacy for the filled buttons in v0.3.5/v0.4.0.
 Also review wrapping and arrow direction by eye.
 """
 import argparse
-from PIL import Image, ImageChops
 
 
 def crop(path, size):
+    from PIL import Image
     with Image.open(path) as image:
         if image.size != size:
             raise ValueError(f"Expected {size}, got {image.size}")
@@ -18,16 +18,17 @@ def crop(path, size):
 
 
 def divider_matches(image, expanded):
-    # 22 x 16 pt at 3x, centred at (261, 63). Sample above and below
-    # the arrowhead so the shaft cannot be mistaken for the divider.
-    def ink(x):
-        return sum(sum(image.crop((x-3, y, x+4, y+5)).histogram()[:180])
-                   for y in (48, 74))
-    expected, opposite = (271, 251) if expanded else (251, 271)
-    return ink(expected) >= 25 and ink(opposite) <= 10
+    # Both 0.4.1 builds have a continuous divider. The arrowhead can hit
+    # either end of the old sample windows, but never spans the full column.
+    def continuous(cx):
+        return any(all(image.getpixel((x, y)) < 180 for y in range(50, 76))
+                   for x in range(cx - 3, cx + 4))
+    left, right = continuous(252), continuous(270)
+    return (left, right) == (not expanded, expanded)
 
 
 def check(caption, normal, expanded, legacy=False):
+    from PIL import ImageChops
     left = crop(caption, (658, 1045))
     # The old panel ends at x=788 on the screen (630 within this crop).
     # Check inside the edge, leaving room for the rounded background.

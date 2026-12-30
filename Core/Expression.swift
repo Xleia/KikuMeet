@@ -115,6 +115,11 @@ enum RelayPayload {
             fields["改写方式"] = edit.rawValue
         }
         let text = String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+        return try envelope(instructions: instructions, text: text, model: model, api: api)
+    }
+
+    static func envelope(instructions: String, text: String, model: String, api: WireAPI) throws -> Data {
+        guard !model.isEmpty else { throw ExpressionFailure.model }
         var body: [String: Any] = ["model":model, "stream":false]
         if api == .responses {
             body["instructions"] = instructions
@@ -134,7 +139,7 @@ enum RelayPayload {
         }
     }
 
-    static func decode(_ data: Data, api: WireAPI) throws -> String {
+    static func completedText(_ data: Data, api: WireAPI) throws -> String {
         typealias Object = [String:Any]
         guard let json = try? JSONSerialization.jsonObject(with: data) as? Object else { throw ExpressionFailure.invalid }
         let raw: String
@@ -156,7 +161,11 @@ enum RelayPayload {
                   let text = message["content"] as? String else { throw ExpressionFailure.invalid }
             raw = text
         }
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func decode(_ data: Data, api: WireAPI) throws -> String {
+        let text = try completedText(data, api: api)
         try checkConflict(text)
         guard text.count <= 1800, let end = text.last, "。！？!?」".contains(end),
               !text.contains("<think"), !text.contains("~~~"), !text.contains("```"), !text.contains("**"),

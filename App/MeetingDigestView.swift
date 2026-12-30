@@ -1,16 +1,20 @@
 import SwiftUI
 
-/// One presentation, one meeting. No archive writes, relay requests or background retries.
+/// One presentation, one meeting. A remote run needs its own confirmation, even for saved meetings.
 struct MeetingDigestView: View {
     let lines: [SavedMeeting.Line]
+    @ObservedObject var writer: ExpressionModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @State private var request: Bool?
+    @State private var request: DigestEngine.Mode?
+    @State private var pending: DigestService?
     @State private var progress = ""
     @State private var output: DigestEngine.Output?
     @State private var failureMessage: String?
     @State private var showTasks = false
     @State private var reviewed: Set<Int> = []
+    @State private var ownerEdits: [Int: String] = [:]
+    @State private var editingOwner: Int?
 
     var body: some View {
         NavigationStack {
@@ -36,14 +40,18 @@ struct MeetingDigestView: View {
         .onChange(of: phase) { _, value in
             if value != .active { reset() }
         }
+        .onChange(of: writer.serviceRevision) { _, _ in reset() }
+        .onChange(of: writer.speed) { _, _ in reset() }
+        .onDisappear { reset() }
+        .alert(item: $pending) { service in confirmation(service) }
         .task(id: request) {
-            guard let useAI = request, phase == .active else { return }
+            guard let mode = request, phase == .active else { return }
             do {
-                let result = try await DigestEngine.run(lines: lines, useAI: useAI) { index, total in
+                let result = try await DigestEngine.run(lines: lines, mode: mode) { index, total in
                     if !Task.isCancelled { progress = "正在整理第 \(index) / \(total) 组" }
                 }
                 try Task.checkCancellation()
-                if phase == .active && request == useAI { output = result }
+                if phase == .active && request == mode { output = result }
             } catch {
                 guard !Task.isCancelled else { return }
                 reset()
@@ -53,12 +61,32 @@ struct MeetingDigestView: View {
     }
 
     private func reset() {
+        pending = nil
         request = nil
         output = nil
         progress = ""
         failureMessage = nil
         reviewed.removeAll()
+        editingOwner = nil
+        ownerEdits.removeAll()
         showTasks = false
+    }
+
+    private func confirmation(_ service: DigestService) -> Alert {
+        let count = MeetingDigest.batches(MeetingDigest.sources(lines)).count
+        let detail = """
+        \(service.address.base.absoluteString)
+        \(service.model) · \(service.speed.rawValue) · \(service.config.api.rawValue)
+
+        将分 \(count) 组处理本场全部 \(lines.count) 条日语定稿和编号，包括搜索隐藏的内容。不发送音频、译文、标题或会前资料。超长单句仅本机摘录。
+
+        服务方可能留存内容并收费。取消只能停止后续发送。请确认有权外发本场内容。
+        """
+        return Alert(title: Text("允许本次发送整场定稿？"), message: Text(verbatim: detail),
+                     primaryButton: .default(Text("确认并发送")) {
+                         guard phase == .active, writer.config == service.config, writer.speed == service.speed else { return }
+                         request = .relay(service)
+                     }, secondaryButton: .cancel(Text("取消")))
     }
 
     private var options: some View {
@@ -66,25 +94,39 @@ struct MeetingDigestView: View {
             Section {
                 Label("本场共 \(lines.count) 条定稿", systemImage: "text.bubble")
                     .font(.headline)
-                Text("确认有权处理后再选择。按整场整理，包括搜索未显示的字幕。仅在这台 iPhone 上处理，不上传、不保存整理结果。关闭或离开应用后清除。")
-                Text("只向本机模型提供日语定稿和编号。不会读取会前资料、草稿或其他会议。")
+                Text("按整场整理，包括搜索未显示的字幕。关闭或离开应用后清除本机整理结果。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
+                if let service = DigestService(writer.config, speed: writer.speed) {
+                    Button { pending = service } label: {
+                        Label("用已配置的 AI 服务整理", systemImage: "sparkles")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(.borderedProminent).tint(brand)
+                    Text(verbatim: "\(service.model) · \(service.speed.rawValue) · \(service.address.base.absoluteString)")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("确认后才外发日语定稿。服务失败时停止外发，剩余内容改用本机规则。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("如需外部 AI，请先在「设置 → AI 服务与本地翻译」配置并启用服务。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: { Text("外部服务 · 逐次确认") }
+            Section {
+                Button { request = .rules } label: {
+                    Label("使用本机规则摘录", systemImage: "text.quote")
+                        .frame(minHeight: 44)
+                }
                 if let reason = DigestEngine.unavailableReason {
                     Label(reason, systemImage: "info.circle").foregroundStyle(.secondary)
                 } else {
-                    Button { request = true } label: {
+                    Button { request = .apple } label: {
                         Label("用本机 AI 生成摘要和待办", systemImage: "sparkles")
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }.buttonStyle(.borderedProminent).tint(brand)
                 }
-                Button { request = false } label: {
-                    Label("使用本机规则摘录", systemImage: "text.quote")
-                        .frame(minHeight: 44)
-                }
                 if let failureMessage { Text(failureMessage).foregroundStyle(.orange) }
-            } footer: {
+            } header: { Text("仅在本机处理") } footer: {
                 Text("规则摘录按日语关键词归类，显示已有译文或日语原句，可能漏掉隐含表达。")
             }
         }
@@ -101,10 +143,13 @@ struct MeetingDigestView: View {
                     Text("摘要 \(summaries)").tag(false)
                     Text("待办 \(tasks.count)").tag(true)
                 }.pickerStyle(.segmented)
-                if output.requestedAI {
-                    Text("本机 AI 要点 \(generated) 条 · 规则摘录 \(output.items.count - generated) 条")
+                if output.mode != .rules {
+                    Text("\(output.mode.label) 要点 \(generated) 条 · 规则摘录 \(output.items.count - generated) 条")
+                    if let reason = output.relayFailure {
+                        Text(reason + "已停止外发。").font(.footnote).foregroundStyle(.orange)
+                    }
                     if output.fallbackBatches > 0 {
-                        Text("\(output.fallbackBatches) 组因文本过长或模型不可用，已改用规则摘录。")
+                        Text("\(output.fallbackBatches) 组已改用本机规则摘录。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } else { Text("本机规则摘录 · 未使用 AI") }
@@ -139,7 +184,7 @@ struct MeetingDigestView: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(verbatim: item.text).font(.body)
             if item.kind == .task {
-                LabeledContent("负责人", value: item.owner ?? "待确认")
+                ownerField(item)
                 LabeledContent("期限", value: item.deadline ?? "待确认")
             }
             DisclosureGroup {
@@ -163,5 +208,37 @@ struct MeetingDigestView: View {
                 )).font(.subheadline).tint(brand)
             }
         }.padding(.vertical, 5)
+    }
+
+    @ViewBuilder private func ownerField(_ item: MeetingDigest.Item) -> some View {
+        let value = ownerEdits[item.id] ?? item.owner ?? ""
+        if editingOwner == item.id {
+            HStack {
+                TextField("负责人（仅本次）", text: Binding(
+                    get: { ownerEdits[item.id] ?? item.owner ?? "" },
+                    set: { newValue in
+                        ownerEdits[item.id] = String(newValue.prefix(40))
+                        reviewed.remove(item.id)
+                    }
+                ))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit { editingOwner = nil }
+                Button("完成") { editingOwner = nil }.buttonStyle(.borderless)
+            }
+            Text("仅更正本次待办，不发送或改写原始字幕。")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Button { editingOwner = item.id } label: {
+                HStack {
+                    Text(ownerEdits[item.id] == nil ? "负责人" : "负责人（手动）")
+                    Spacer()
+                    Text(verbatim: value.trimmingCharacters(in: .whitespaces).isEmpty ? "待确认" : value)
+                    Image(systemName: "pencil")
+                }.frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityHint("仅更正本次整理的负责人")
+        }
     }
 }

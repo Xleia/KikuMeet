@@ -93,4 +93,90 @@ final class MeetingDigestTests: XCTestCase {
         let value = MeetingDate.text(date, timeZone: TimeZone(secondsFromGMT: 0)!)
         XCTAssertEqual(value, "1970年1月1日 00:00")
     }
+
+    func testDuplicateIncidentAndNegations() {
+        let source = MeetingDigest.sources([
+            line("保存ボタンを2回押すと同じ申請が2件登録されるんです。"),
+            line("重複登録が発生しています。"), line("二重登録は発生していません。"),
+            line("重複登録を防止する予定です。"), line("二重登録の修正が完了しました。")
+        ])
+        XCTAssertEqual(MeetingDigest.extract(source).map(\.kind), [.issue, .issue, .open, .open, .done])
+    }
+
+    func testDictationWithMissingCommaOrIsolatedNameAndDeadline() {
+        for separator in ["、", "。", " ", ""] {
+            let input = "佐藤さん\(separator)5時までに調査の途中経過を共有してください。"
+            let items = MeetingDigest.extract(MeetingDigest.sources([line(input)]))
+            XCTAssertEqual(items.count, 1)
+            XCTAssertEqual(items.first?.owner, "佐藤さん", input)
+            XCTAssertEqual(items.first?.deadline, "5時まで")
+        }
+        let example = line("佐藤さん調査の途中経過を共有してください。")
+        XCTAssertEqual(MeetingDigest.extract(MeetingDigest.sources([example])).first?.owner, "佐藤さん")
+        let polite = line("今日の夕方までに途中経過を共有していただけますか。")
+        XCTAssertEqual(MeetingDigest.extract(MeetingDigest.sources([polite])).first?.deadline, "今日の夕方まで")
+    }
+
+    func testDoNotAssignToCompanionsTitlesOrAnotherCaption() {
+        let rows = [line("田中さんと一緒に確認します。"), line("社長さん 5時までに共有してください。"),
+                    line("佐藤さん。"), line("資料を共有してください。"), line("鈴木さんに連絡してください。"),
+                    line("佐藤さん。田中さんに資料を送ってください。"), line("確認をお願いします。")]
+        let items = MeetingDigest.extract(MeetingDigest.sources(rows))
+        XCTAssertEqual(items.count, 6)
+        XCTAssertTrue(items.allSatisfy { $0.kind == .task && $0.owner == nil })
+    }
+
+    func testServiceSnapshotRequiresEnabledHTTPSAndEffectiveModel() throws {
+        var config = ExpressionConfig()
+        config.endpoint = "https://example.invalid/v1/"
+        config.balanced = "default"
+        XCTAssertNil(DigestService(config, speed: .fast))
+        config.enabled = true
+        let service = try XCTUnwrap(DigestService(config, speed: .fast))
+        XCTAssertEqual(service.address.base.absoluteString, "https://example.invalid/v1")
+        XCTAssertEqual(service.model, "default")
+        config.balanced = ""
+        XCTAssertNil(DigestService(config, speed: .balanced))
+        config.fast = "quick"
+        config.endpoint = "http://example.invalid"
+        XCTAssertNil(DigestService(config, speed: .fast))
+    }
+
+    func testRelayOnlySendsNumberedJapaneseAndUsesBothProtocols() throws {
+        let sources = MeetingDigest.sources([line("実装が完了しました。", "禁止外发的译文")])
+        for api in [WireAPI.chat, .responses] {
+            let encoded = try DigestService.encode(sources, model: "model", api: api)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            let chat = body["messages"] as? [[String: String]]
+            let input = try XCTUnwrap(body["input"] as? String ?? chat?.last?["content"])
+            let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(input.utf8)) as? [[String: Any]])
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(Set(rows[0].keys), ["id", "japanese"])
+            XCTAssertEqual(rows[0]["japanese"] as? String, sources[0].japanese)
+            XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("禁止外发"))
+            XCTAssertEqual(body["model"] as? String, "model")
+            if api == .responses { XCTAssertEqual(body["store"] as? Bool, false) }
+            let points = #"{"points":[{"sourceID":1,"category":"已完成","headline":"已完成实现"}]}"#
+            let envelope: [String: Any]
+            if api == .chat {
+                envelope = ["choices": [["finish_reason": "stop", "message": ["content": points]]]]
+            } else {
+                let part = ["type": "output_text", "text": points]
+                envelope = ["status": "completed", "output": [["type": "message", "content": [part]]]]
+            }
+            let data = try JSONSerialization.data(withJSONObject: envelope)
+            let proposals = try DigestService.decode(data, api: api, sources: sources)
+            XCTAssertEqual(MeetingDigest.extract(sources, proposals: proposals).first?.text, "已完成实现")
+        }
+    }
+
+    func testMalformedOrCrossBatchOutputFailsClosed() throws {
+        let sources = MeetingDigest.sources([line("確認中です。")])
+        for value in ["not JSON", #"{"points":[{"sourceID":2,"category":"问题","headline":"越界"}]}"#,
+                      #"{"points":[{"sourceID":1,"category":"未知","headline":"虚构"}]}"#] {
+            let choice: [String: Any] = ["finish_reason": "stop", "message": ["content": value]]
+            let data = try JSONSerialization.data(withJSONObject: ["choices": [choice]])
+            XCTAssertThrowsError(try DigestService.decode(data, api: .chat, sources: sources))
+        }
+    }
 }

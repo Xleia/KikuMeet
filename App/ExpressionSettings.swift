@@ -29,7 +29,7 @@ struct ExpressionSettings: View {
         let site = (try? RelayAddress(config.endpoint).base.absoluteString) ?? "尚未填写有效的 HTTPS 服务地址"
         switch action {
         case .save:
-            return "服务地址 \(site)\n生成时会发送主动输入、改写原文、已启用的偏好及匹配术语。汇报和问题会单独确认，本场背景、定稿上下文及自动回答另行授权。不会发送音频。"
+            return "服务地址 \(site)\n生成时会发送主动输入、改写原文、已启用的偏好及匹配术语。汇报、问题和整场摘要需单独确认，本场背景、定稿上下文及自动回答另行授权。不会发送音频。"
         case .test: return "向 \(site) 发送凭证和一条合成测试短句。使用当前所选档位，可能产生费用。"
         default: return "使用密钥向 \(site) 请求模型列表，不含会议数据。"
         }
@@ -38,7 +38,7 @@ struct ExpressionSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("启用 AI 日语生成", isOn: $config.enabled)
+                Toggle("启用 AI 服务", isOn: $config.enabled)
                 TextField("Base URL，例如 https://example.com/v1", text: $config.endpoint)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField(storedSite ? "API Key（留空使用本机已存密钥）" : "API Key（更换服务须重新填写）", text: $secret)
@@ -54,7 +54,7 @@ struct ExpressionSettings: View {
                 if job != nil { ProgressView("连接中…") }
                 if let message { Text(message).font(.footnote) }
             } header: { Text("OpenAI 兼容接口") } footer: {
-                Text("填写服务商提供的 HTTPS 根地址，包含版本路径。密钥仅存本机钥匙串。请确认中转平台可信且内容允许外发。")
+                Text("填写服务商提供的 HTTPS 根地址，包含版本路径。密钥仅存本机钥匙串。日语生成和会议整理共用此设置，发送会议定稿前会单独确认。")
             }
             Section {
                 modelField("极速", value: $config.fast)

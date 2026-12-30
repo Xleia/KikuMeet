@@ -64,22 +64,22 @@ struct ExpressionPanel: View {
             .accessibilityLabel(label)
     }
     private var readingSizeIcon: some View {
-        // Left/right for columns, up/down for rows. Keep the outline unchanged.
+        // Match the neighbouring toolbar symbols without shrinking the hit target.
         ZStack {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .strokeBorder(lineWidth: 1.6)
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .strokeBorder(lineWidth: 1.15)
             Path { path in
-                path.move(to: CGPoint(x: 7.6, y: 1))
-                path.addLine(to: CGPoint(x: 7.6, y: 15))
-                path.move(to: CGPoint(x: 18.6, y: 8))
-                path.addLine(to: CGPoint(x: 10.8, y: 8))
-                path.move(to: CGPoint(x: 14.1, y: 4.7))
-                path.addLine(to: CGPoint(x: 10.8, y: 8))
-                path.addLine(to: CGPoint(x: 14.1, y: 11.3))
+                path.move(to: CGPoint(x: 5.8, y: 0.8))
+                path.addLine(to: CGPoint(x: 5.8, y: 11.7))
+                path.move(to: CGPoint(x: 14.3, y: 6.25))
+                path.addLine(to: CGPoint(x: 8.4, y: 6.25))
+                path.move(to: CGPoint(x: 11, y: 3.65))
+                path.addLine(to: CGPoint(x: 8.4, y: 6.25))
+                path.addLine(to: CGPoint(x: 11, y: 8.85))
             }
-            .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            .stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
         }
-        .frame(width: 22, height: 16)
+        .frame(width: 17, height: 12.5)
         .rotationEffect(.degrees((sideBySide ? 0 : 90) + (expanded ? 180 : 0)))
         .foregroundStyle(accent)
     }

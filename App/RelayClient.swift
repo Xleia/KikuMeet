@@ -116,6 +116,25 @@ actor RelayClient {
 
     func generate(_ input: ExpressionRequest, config: ExpressionConfig, speed: ExpressionSpeed,
                   key: String) async throws -> (String, WireAPI) {
+        try await exchange(config: config, speed: speed, key: key, encode: { model, api in
+            try RelayPayload.encode(input, model: model, api: api)
+        }, decode: RelayPayload.decode)
+    }
+
+    func digest(_ sources: [MeetingDigest.Source], service: DigestService) async throws -> [MeetingDigest.Proposal] {
+        try Task.checkCancellation()
+        let key = try RelayKey.read(for: service.address)
+        let (items, _) = try await exchange(config: service.config, speed: service.speed, key: key, encode: { model, api in
+            try DigestService.encode(sources, model: model, api: api)
+        }, decode: { data, api in
+            try DigestService.decode(data, api: api, sources: sources)
+        })
+        return items
+    }
+
+    private func exchange<T: Sendable>(config: ExpressionConfig, speed: ExpressionSpeed, key: String,
+                                       encode: (String, WireAPI) throws -> Data,
+                                       decode: (Data, WireAPI) throws -> T) async throws -> (T, WireAPI) {
         let address = try RelayAddress(config.endpoint)
         let model = config.model(speed)
         let cacheKey = address.base.absoluteString + "\n" + model
@@ -124,9 +143,9 @@ actor RelayClient {
         let choices: [WireAPI] = auto ? [first, first == .chat ? .responses : .chat] : [first]
         for api in choices {
             do {
-                let body = try RelayPayload.encode(input, model: model, api: api)
+                let body = try encode(model, api)
                 let data = try await send(address.url(api.route), key: key, payload: body, seconds: config.timeout)
-                let result = try RelayPayload.decode(data, api: api)
+                let result = try decode(data, api)
                 try Task.checkCancellation()
                 if auto { known[cacheKey] = api }
                 return (result,api)
