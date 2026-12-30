@@ -35,7 +35,7 @@
 | v0.3.3 (12) | develop 已构建，待真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
 | v0.3.4 (13) | [5feeaaf](https://github.com/Xleia/KikuMeet/commit/5feeaaf64d0e267f4d5ad35cd5212706dbc1352e) 已提交，[第 21 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52694992338) 通过，短会恢复通过 | 竖屏 6 次、横屏 5 次恢复未见历史空白。放大时横屏左栏仍裁切，长会暂缓 |
 | v0.3.5 (14) | [cb160d2](https://github.com/Xleia/KikuMeet/commit/cb160d20b4116845a762a8c039e86ab4f6358d3b) 已提交，[第 22 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52742708009) 通过，KM-034-01 真机短会通过 | 横屏 3 轮、竖屏 6 轮，未见放大字幕裁切或恢复历史空白。放大时横转竖，纯图标跟随分区方向。长测暂缓 |
-| v0.4.0 (15) | 开发中，待验收 | 手动保存、查询、删除和新版照读箭头。见[本版验收清单](V040_DEVELOPMENT.md) |
+| v0.4.0 (15) | [1e87b2a](https://github.com/Xleia/KikuMeet/commit/1e87b2af05b1823f0ded206fd3b52bc1291999cc) 已提交，[第 23 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52749759452) 通过，未安装，待真机验收 | 手动保存、查询、删除和新版照读箭头。见[本版验收清单](V040_DEVELOPMENT.md) |
 
 `main` 保持 v0.2.1。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 
@@ -159,6 +159,7 @@ v0.3.5 仅回归短会。用同一组练习字幕，分别在横屏和竖屏检�
 ## 10. 文档索引
 
 - [README 与安装说明](../README.md)
+- [v0.4.0 本机会议记录与真机验收](V040_DEVELOPMENT.md)
 - [v0.3.3 IT 双向术语库](V033_DEVELOPMENT.md)
 - [v0.3.2 暂停与续会](V032_DEVELOPMENT.md)
 - [v0.3.1 会前准备与回答](V031_DEVELOPMENT.md)

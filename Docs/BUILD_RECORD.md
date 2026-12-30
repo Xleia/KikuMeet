@@ -1,5 +1,20 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-30 · v0.4.0 (15)
+
+[`develop` 的 1e87b2a](https://github.com/Xleia/KikuMeet/commit/1e87b2af05b1823f0ded206fd3b52bc1291999cc) 完成 M01–M03 和横竖屏照读箭头。[第 23 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52749759452/job/163263498179) 使用 macos-26-intel 和 Xcode 26.6，通过后已下载[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52749759452/artifacts/18240388970)。
+
+| 范围 | 结果 |
+|---|---|
+| 本地与云端 | 工程和共享 Scheme 校验通过，22 项 Python 测试通过 |
+| SwiftPM | 63 项通过，0 失败。新增定稿保存范围、双语搜索与日期筛选测试 |
+| iOS 模拟器 | 106 项通过，0 失败，含共享测试和 5 项存储测试。覆盖未保存时无写入、加密文件重读、重复保存、删除范围、损坏隔离、密钥不可用及排除备份标记。DevicePipelineTests.swift 第 118 行仍有并发警告 |
+| iPhoneOS Release | 已核对提交、版本、构建号、SHA-256、CRC、arm64、最低 iOS 26、原 Bundle ID 及仅音频后台模式 |
+| 真机 | 按要求未签名、未安装。设备钥匙串、锁屏文件保护、真实备份排除、点击及旋转显示仍需[单独验收](V040_DEVELOPMENT.md) |
+
+- ZIP SHA-256 为 `291b3b56ed43e2ed2d1c7ff3f532bcf3df77cd043e53114ffeb163c6029826f7`
+- IPA SHA-256 为 `4a7a4809c8e80ba17f875e3e707b52c7a38978cbf943d18af359095dca61a88e`
+
 ## 2026-12-30 · v0.3.5 (14)
 
 KM-034-01。隐藏历史列表继续保留原尺寸，移入独立叠层，让当前字幕按可见宽度换行。放大入口改用加号放大镜，恢复按钮以实色背景显示左右或上下分区。仅显示图标，保留辅助功能名称和 44 × 44 pt 点击区域。
