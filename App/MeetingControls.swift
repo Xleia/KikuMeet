@@ -37,7 +37,7 @@ struct MeetingControls: View {
             Button("取消", role: .cancel) {}
             Button("结束会议", role: .destructive) { model.stop() }
         } message: {
-            Text("结束后无法续会。字幕和「我想说」记录可在本机临时回看，会前准备和汇报会清除。如需稍后继续，请选择暂停。")
+            Text("结束后无法续会，会前准备和汇报会清除。字幕和「我想说」记录可临时回看，不会自动保存。需要保留字幕时，请在结束后选择「保存本场」。")
         }
         .onChange(of: scenePhase) { _, phase in if phase == .background { confirmEnd = false } }
         .onChange(of: model.phase) { _, _ in confirmEnd = false }

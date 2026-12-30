@@ -33,9 +33,10 @@ private enum CaptionLanguage: String, CaseIterable, Hashable {
 }
 private enum Tool: String, Identifiable {
     case quick, resources, history, glossary, meter, demo, diagnostics, ai, phrases, preparation, report
+    case saveMeeting, archive
     var id: String { rawValue }
 }
-private func clockText(_ seconds: TimeInterval) -> String {
+func clockText(_ seconds: TimeInterval) -> String {
     let n = Int(max(0, seconds.isFinite ? seconds : 0))
     return String(format: "%02d:%02d:%02d", n/3600, n/60%60, n%60)
 }
@@ -225,7 +226,7 @@ struct MeetingView: View {
             .alert("清空本场字幕？", isPresented: $confirmClear) {
                 Button("取消", role: .cancel) {}
                 Button("结束并清空", role: .destructive) { model.clear() }
-            } message: { Text("删除本场字幕、回答、会前准备、汇报、草稿和生成记录。保留收藏。") }
+            } message: { Text("删除本场临时字幕、回答、会前准备、汇报、草稿和生成记录。保留已保存的会议和收藏。") }
     }
 
     private func requestStart() {
@@ -253,7 +254,7 @@ struct MeetingView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
             }.buttonStyle(.borderedProminent).tint(brand).buttonBorderShape(.roundedRectangle(radius: 17))
                 .disabled(!canStart || !model.authorized)
-            Text(canStart && model.authorized && model.languageReady ? "本场字幕仅保留在内存中" : startHint)
+            Text(canStart && model.authorized && model.languageReady ? "默认不保存，结束后可手动保存本场字幕" : startHint)
                 .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
             if model.permissionStatus == .denied {
@@ -262,8 +263,14 @@ struct MeetingView: View {
                 } label: { Text("打开系统设置恢复权限").frame(minHeight: 44) }
             }
             if hasHistory {
-                Button { tool = .history } label: {
-                    Text("回看上一场（\(model.transcript.segments.count) 条）").frame(minHeight: 44)
+                HStack {
+                    Button { tool = .history } label: {
+                        Text("回看上一场（\(model.transcript.segments.count) 条）").frame(minHeight: 44)
+                    }
+                    if model.canSaveMeeting {
+                        Spacer()
+                        Button("保存本场") { tool = .saveMeeting }.frame(minHeight: 44)
+                    }
                 }
             }
         }
@@ -295,7 +302,13 @@ struct MeetingView: View {
                     .disabled(model.phase == .preparing || model.phase == .resuming || model.phase == .stopping)
                 ResourceSummary(meeting: model, writer: writer, resources: { tool = .resources }, ai: { tool = .ai })
                     .id(tool?.rawValue ?? "home")
-                if !active { startControls }
+                if !active {
+                    startControls
+                    Button { tool = .archive } label: {
+                        Label("已保存的会议", systemImage: "lock.doc")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
                 if let error = model.errorMessage { Text(error).font(.footnote).foregroundStyle(.orange) }
             }.padding(18).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }.background(canvas)
@@ -424,6 +437,8 @@ struct MeetingView: View {
             if !assistant.preparation.topics.isEmpty { Button("日语汇报") { tool = .report } }
             Button("快捷设置 · 后台采集与 AI 授权") { tool = .quick }
             Button("全部历史字幕") { tool = .history }
+            if model.canSaveMeeting { Button("保存本场") { tool = .saveMeeting } }
+            if !active { Button("已保存的会议") { tool = .archive } }
             Button("智能回答与术语") { tool = .phrases }
             Button("IT 术语词库") { tool = .glossary }
             Button("AI 服务") { tool = .ai }
@@ -727,11 +742,12 @@ struct MeetingView: View {
                     Button("模拟演示") { tool = .demo }.disabled(model.busy)
                     Button("性能诊断") { tool = .diagnostics }
                     Button("本场全部历史") { tool = .history }
+                    Button("已保存的会议") { tool = .archive }.disabled(active)
                     Button("结束并清空本场字幕", role: .destructive) { confirmClear = true }.disabled(!hasHistory && !active && !writer.hasWork && assistant.preparation.fields.isEmpty)
                 }
                 Section("关于") {
                     LabeledContent("软件", value: appName); LabeledContent("版本", value: model.version)
-                    Text("字幕仅在内存中保留。仅在确认发送问题或开启本场 AI 授权后才会外发所选内容。").font(.footnote).foregroundStyle(.secondary)
+                    Text("默认不保存字幕。结束后可手动加密保存到本机，已保存会议不会用于 AI 上下文。仅在确认发送问题或开启本场 AI 授权后才会外发所选内容。").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("设置")
         }
@@ -791,6 +807,8 @@ struct MeetingView: View {
         case .quick: quick
         case .resources: Resources(model: model)
         case .history: HistorySheet(model: model, jpSize: jpSize, zhSize: zhSize, language: captionLanguage)
+        case .saveMeeting: SaveMeetingView(model: model)
+        case .archive: MeetingArchiveView()
         case .glossary: GlossaryView(data: $customGlossary, meeting: model)
         case .diagnostics: DiagnosticsView(model: model)
         case .meter: MeterTool(initial: model.kind)
@@ -913,6 +931,7 @@ private struct HistoryFeed: View {
     }
 }
 private struct HistorySheet: View {
+    @State private var showSave = false
     @ObservedObject var model: MeetingModel
     let jpSize: Int
     let zhSize: Int
@@ -925,8 +944,14 @@ private struct HistorySheet: View {
                 .navigationTitle("本场全部历史").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { MeetingControls(model: model) }
+                    if model.canSaveMeeting {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button("保存本场") { showSave = true }
+                        }
+                    }
                     ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
                 }
+                .sheet(isPresented: $showSave) { SaveMeetingView(model: model) }
         }
     }
 }
@@ -1130,7 +1155,7 @@ struct DiagnosticsView: View {
                     Text(model.translationError ?? "字幕翻译：无")
                     Text(model.generationError ?? "生成：无")
                 }
-                Section("隐私") { Text("不写入音频、字幕、上下文或诊断日志。仅在明确开始后采集。默认进入后台暂停。本场可手动允许后台采集，系统资源可能需联网下载。") }
+                Section("隐私") { Text("不保存音频、上下文或诊断日志。字幕仅在结束后手动确认保存时写入本机。仅在明确开始后采集。默认进入后台暂停。本场可手动允许后台采集，系统资源可能需联网下载。") }
             }.navigationTitle("诊断").toolbar {
                 ToolbarItem(placement: .cancellationAction) { MeetingControls(model: model) }
                 ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }

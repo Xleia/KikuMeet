@@ -63,24 +63,34 @@ struct ExpressionPanel: View {
         Button(action: action) { Image(systemName: symbol).frame(width: 44,height: 44).contentShape(Rectangle()) }
             .accessibilityLabel(label)
     }
+    private var readingSizeIcon: some View {
+        // The arrow points in the direction the divider will move.
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .strokeBorder(lineWidth: 1.5)
+            Rectangle().frame(width: 2, height: 14).offset(x: 9.5)
+            Path { arrow in
+                arrow.move(to: CGPoint(x: 12.5, y: 8))
+                arrow.addLine(to: CGPoint(x: 17.5, y: 4.75))
+                arrow.addLine(to: CGPoint(x: 16.25, y: 7))
+                arrow.addLine(to: CGPoint(x: 23.5, y: 7))
+                arrow.addLine(to: CGPoint(x: 23.5, y: 9))
+                arrow.addLine(to: CGPoint(x: 16.25, y: 9))
+                arrow.addLine(to: CGPoint(x: 17.5, y: 11.25))
+                arrow.closeSubpath()
+            }
+            .fill()
+        }
+        .frame(width: 26, height: 16)
+        .rotationEffect(.degrees((sideBySide ? 0 : 90) + (expanded ? 180 : 0)))
+        .foregroundStyle(expanded ? surface : accent)
+    }
     private var readingSizeButton: some View {
         Button { expanded.toggle() } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(expanded ? accent : accent.opacity(0.13))
-                if expanded {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .strokeBorder(surface, lineWidth: 2)
-                        .overlay {
-                            Rectangle().fill(surface)
-                                .frame(width: sideBySide ? 2 : 18, height: sideBySide ? 14 : 2)
-                        }
-                        .frame(width: 20, height: 16)
-                } else {
-                    Image(systemName: "plus.magnifyingglass")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(accent)
-                }
+                readingSizeIcon
             }
             .frame(width: 36, height: 34)
             .frame(width: 44, height: 44)
