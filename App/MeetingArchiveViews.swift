@@ -1,6 +1,11 @@
 import SwiftUI
 
 extension MeetingModel {
+    var exportSource: MeetingExport? {
+        guard canSaveMeeting, let start = meetingStartedAt else { return nil }
+        return MeetingExport(lines: SavedMeeting.finalLines(transcript.segments), startedAt: start)
+    }
+
     var canSaveMeeting: Bool {
         mode == .live && phase == .idle && meetingStartedAt != nil && !transcript.segments.isEmpty
             && pendingCount == 0 && inFlightCount == 0
@@ -139,7 +144,7 @@ struct MeetingArchiveView: View {
                             confirmation = Removal(ids: records.map(\.id), title: "删除全部 \(records.count) 场已保存会议？")
                         }
                     } footer: {
-                        Text("仅保存在此设备。删除或卸载后无法从本应用恢复。")
+                        Text("删除或卸载后无法从本应用恢复。已导出的副本需另行删除。")
                     }
                 }
             }
@@ -250,6 +255,7 @@ private struct SavedMeetingDetail: View {
     @State private var meeting: SavedMeeting?
     @State private var failed = false
     @State private var showDigest = false
+    @State private var showExport = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -261,6 +267,9 @@ private struct SavedMeetingDetail: View {
                         Text(MeetingDate.text(meeting.startedAt)).foregroundStyle(.secondary)
                         Button { showDigest = true } label: {
                             Label("会议摘要与待办", systemImage: "text.badge.checkmark")
+                        }
+                        Button { showExport = true } label: {
+                            Label("导出会议", systemImage: "square.and.arrow.up")
                         }
                     }
                     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,10 +295,13 @@ private struct SavedMeetingDetail: View {
         }
         .navigationTitle("会议详情").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showDigest) {
-            if let meeting { MeetingDigestView(lines: meeting.lines, writer: writer) }
+            if let meeting { MeetingDigestView(source: meeting.exportSource, writer: writer) }
+        }
+        .sheet(isPresented: $showExport) {
+            if let meeting { MeetingExportView(source: meeting.exportSource) }
         }
         .onChange(of: phase) { _, value in
-            if value != .active { showDigest = false }
+            if value != .active { showDigest = false; showExport = false }
         }
         .task(id: phase) {
             meeting = nil

@@ -2,7 +2,8 @@ import SwiftUI
 
 /// One presentation, one meeting. A remote run needs its own confirmation, even for saved meetings.
 struct MeetingDigestView: View {
-    let lines: [SavedMeeting.Line]
+    let source: MeetingExport
+    private var lines: [SavedMeeting.Line] { source.lines }
     @ObservedObject var writer: ExpressionModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -15,6 +16,7 @@ struct MeetingDigestView: View {
     @State private var reviewed: Set<Int> = []
     @State private var ownerEdits: [Int: String] = [:]
     @State private var editingOwner: Int?
+    @State private var showExport = false
 
     var body: some View {
         NavigationStack {
@@ -34,6 +36,12 @@ struct MeetingDigestView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { reset(); dismiss() }
                 }
+                if output != nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("导出") { editingOwner = nil; showExport = true }
+                            .disabled(editingOwner != nil)
+                    }
+                }
             }
         }
         .opacity(phase == .active ? 1 : 0)
@@ -42,7 +50,14 @@ struct MeetingDigestView: View {
         }
         .onChange(of: writer.serviceRevision) { _, _ in reset() }
         .onChange(of: writer.speed) { _, _ in reset() }
-        .onDisappear { reset() }
+        .onDisappear { if !showExport { reset() } }
+        .sheet(isPresented: $showExport) {
+            if let output {
+                MeetingExportView(source: MeetingExport(
+                    lines: lines, startedAt: source.startedAt, title: source.title,
+                    items: output.items, owners: ownerEdits, reviewed: reviewed))
+            }
+        }
         .alert(item: $pending) { service in confirmation(service) }
         .task(id: request) {
             guard let mode = request, phase == .active else { return }
@@ -61,6 +76,7 @@ struct MeetingDigestView: View {
     }
 
     private func reset() {
+        showExport = false
         pending = nil
         request = nil
         output = nil

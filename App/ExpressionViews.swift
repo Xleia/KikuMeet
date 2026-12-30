@@ -42,6 +42,37 @@ private struct DraftEditor: UIViewRepresentable {
     }
 }
 
+struct ReadingSizeIcon: View {
+    let sideBySide: Bool
+    let expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // Match the neighbouring toolbar symbols without shrinking the hit target.
+        ZStack {
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .strokeBorder(lineWidth: 1.15)
+            Path { path in
+                path.move(to: CGPoint(x: 5.8, y: 0.8))
+                path.addLine(to: CGPoint(x: 5.8, y: 11.7))
+                path.move(to: CGPoint(x: 14.3, y: 6.25))
+                path.addLine(to: CGPoint(x: 8.4, y: 6.25))
+                path.move(to: CGPoint(x: 11, y: 3.65))
+                path.addLine(to: CGPoint(x: 8.4, y: 6.25))
+                path.addLine(to: CGPoint(x: 11, y: 8.85))
+            }
+            .stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
+            // Mirror only the strokes in the local split axis. The frame stays still.
+            .scaleEffect(x: expanded ? -1 : 1, y: 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: expanded)
+        }
+        .frame(width: 17, height: 12.5)
+        .rotationEffect(.degrees(sideBySide ? 0 : 90))
+        .animation(nil, value: sideBySide)
+        .foregroundStyle(accent)
+    }
+}
+
 struct ExpressionPanel: View {
     @ObservedObject var writer: ExpressionModel
     let context: () -> GenerationContext
@@ -63,29 +94,9 @@ struct ExpressionPanel: View {
         Button(action: action) { Image(systemName: symbol).frame(width: 44,height: 44).contentShape(Rectangle()) }
             .accessibilityLabel(label)
     }
-    private var readingSizeIcon: some View {
-        // Match the neighbouring toolbar symbols without shrinking the hit target.
-        ZStack {
-            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                .strokeBorder(lineWidth: 1.15)
-            Path { path in
-                path.move(to: CGPoint(x: 5.8, y: 0.8))
-                path.addLine(to: CGPoint(x: 5.8, y: 11.7))
-                path.move(to: CGPoint(x: 14.3, y: 6.25))
-                path.addLine(to: CGPoint(x: 8.4, y: 6.25))
-                path.move(to: CGPoint(x: 11, y: 3.65))
-                path.addLine(to: CGPoint(x: 8.4, y: 6.25))
-                path.addLine(to: CGPoint(x: 11, y: 8.85))
-            }
-            .stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
-        }
-        .frame(width: 17, height: 12.5)
-        .rotationEffect(.degrees((sideBySide ? 0 : 90) + (expanded ? 180 : 0)))
-        .foregroundStyle(accent)
-    }
     private var readingSizeButton: some View {
         Button { expanded.toggle() } label: {
-            readingSizeIcon
+            ReadingSizeIcon(sideBySide: sideBySide, expanded: expanded)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }

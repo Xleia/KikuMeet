@@ -33,7 +33,7 @@ private enum CaptionLanguage: String, CaseIterable, Hashable {
 }
 private enum Tool: String, Identifiable {
     case quick, resources, history, glossary, meter, demo, diagnostics, ai, phrases, preparation, report
-    case saveMeeting, archive, digest
+    case saveMeeting, archive, digest, exportMeeting
     var id: String { rawValue }
 }
 func clockText(_ seconds: TimeInterval) -> String {
@@ -277,6 +277,10 @@ struct MeetingView: View {
                         Label("会议摘要与待办", systemImage: "text.badge.checkmark")
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
+                    Button { tool = .exportMeeting } label: {
+                        Label("导出会议", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
                 }
             }
         }
@@ -445,6 +449,7 @@ struct MeetingView: View {
             Button("全部历史字幕") { tool = .history }
             if model.canSaveMeeting {
                 Button("会议摘要与待办") { tool = .digest }
+                Button("导出会议") { tool = .exportMeeting }
                 Button("保存本场") { tool = .saveMeeting }
             }
             if !active { Button("已保存的会议") { tool = .archive } }
@@ -817,7 +822,11 @@ struct MeetingView: View {
         case .resources: Resources(model: model)
         case .history: HistorySheet(model: model, jpSize: jpSize, zhSize: zhSize, language: captionLanguage)
         case .saveMeeting: SaveMeetingView(model: model)
-        case .digest: MeetingDigestView(lines: SavedMeeting.finalLines(model.transcript.segments), writer: writer)
+        case .digest, .exportMeeting:
+            if let source = model.exportSource {
+                if item == .digest { MeetingDigestView(source: source, writer: writer) }
+                else { MeetingExportView(source: source) }
+            }
         case .archive: MeetingArchiveView(writer: writer)
         case .glossary: GlossaryView(data: $customGlossary, meeting: model)
         case .diagnostics: DiagnosticsView(model: model)
@@ -942,6 +951,7 @@ private struct HistoryFeed: View {
 }
 private struct HistorySheet: View {
     @State private var showSave = false
+    @State private var showExport = false
     @ObservedObject var model: MeetingModel
     let jpSize: Int
     let zhSize: Int
@@ -955,13 +965,18 @@ private struct HistorySheet: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { MeetingControls(model: model) }
                     if model.canSaveMeeting {
-                        ToolbarItem(placement: .bottomBar) {
+                        ToolbarItemGroup(placement: .bottomBar) {
                             Button("保存本场") { showSave = true }
+                            Spacer()
+                            Button("导出会议") { showExport = true }
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
                 }
                 .sheet(isPresented: $showSave) { SaveMeetingView(model: model) }
+                .sheet(isPresented: $showExport) {
+                    if let source = model.exportSource { MeetingExportView(source: source) }
+                }
         }
     }
 }
