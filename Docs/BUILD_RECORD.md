@@ -1,5 +1,20 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-30 · v0.4.1 (16)
+
+`develop` 的 `15531ad` 实现 M04–M05、中文日期、红色左滑删除和方案 B 分栏箭头。[第 24 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52757989186) 在模拟器编译阶段失败，Swift 的隐式 `catch error` 遮蔽了同名视图状态。[88ef9c8](https://github.com/Xleia/KikuMeet/commit/88ef9c8e72edb4538841515f34fef016d86fd0d5) 将状态改名为 `failureMessage`，随后[第 25 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52759195186/job/163295309991) 在 macos-26-intel 和 Xcode 26.6 上通过。
+
+| 范围 | 结果 |
+|---|---|
+| 本地与云端 | 工程和共享 Scheme 校验通过，22 项 Python 测试通过 |
+| SwiftPM | 71 项通过，0 失败。新增 8 项共享测试覆盖分句、来源、数字、否定、待办、分批和日期 |
+| iOS 模拟器 | 118 项通过，0 失败，含共享测试。新增 4 项整理引擎测试覆盖分批回退、取消、超长输入和纯规则模式。DevicePipelineTests.swift 第 118 行仍有并发警告 |
+| iPhoneOS Release | 下载[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52759195186/artifacts/18244248671)，核对提交、版本、构建号、原 Bundle ID、音频后台模式、最低 iOS 26、arm64、CRC 和 SHA-256 通过 |
+| 真机 | 未签名、未安装，未合并到 main。自动化使用合成输入和模拟模型输出，真实模型可用性、摘要准确性及横竖屏显示待[单独验收](V041_DEVELOPMENT.md) |
+
+- Asakai-unsigned.zip SHA-256 `8d1c6526608062c65b026448b3896c12bf91d14b7db35b11176bb929fbd1cd80`
+- KikuMeet-v0.4.1.ipa SHA-256 `41b91fda5533de3e3670f78a65cd557d237e37f4c6b9597b386ee7865bfe357c`
+
 ## 2026-12-30 · v0.4.0 (15)
 
 [`develop` 的 1e87b2a](https://github.com/Xleia/KikuMeet/commit/1e87b2af05b1823f0ded206fd3b52bc1291999cc) 完成 M01–M03 和横竖屏照读箭头。[第 23 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52749759452/job/163263498179) 使用 macos-26-intel 和 Xcode 26.6，通过后已下载[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52749759452/artifacts/18240388970)。
