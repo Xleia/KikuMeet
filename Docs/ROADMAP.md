@@ -34,7 +34,7 @@
 | v0.3.2 (11) | 随 v0.3.3 整合构建，待真机验收 | [暂停续会、会议状态管理、原音源校验及可选后台采集](V032_DEVELOPMENT.md) |
 | v0.3.3 (12) | develop 已构建，待真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
 | v0.3.4 (13) | [5feeaaf](https://github.com/Xleia/KikuMeet/commit/5feeaaf64d0e267f4d5ad35cd5212706dbc1352e) 已提交，[第 21 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52694992338) 通过，短会恢复通过 | 竖屏 6 次、横屏 5 次恢复未见历史空白。放大时横屏左栏仍裁切，长会暂缓 |
-| v0.3.5 (14) | KM-034-01，待验证 | 隔离隐藏历史列表与字幕宽度，放大镜与横竖分区图标区分状态。保留全屏照读入口及辅助功能名称 |
+| v0.3.5 (14) | [cb160d2](https://github.com/Xleia/KikuMeet/commit/cb160d20b4116845a762a8c039e86ab4f6358d3b) 已提交，[第 22 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52742708009) 通过，KM-034-01 真机短会通过 | 横屏 3 轮、竖屏 6 轮，未见放大字幕裁切或恢复历史空白。放大时横转竖，纯图标跟随分区方向。长测暂缓 |
 
 `main` 保持 v0.2.1。`develop` 在 v0.3.3 (12) 基础上修复 KM-033-01。v0.3.3 的 [ae9549b](https://github.com/Xleia/KikuMeet/commit/ae9549bc99a08d5fbea765be4918fc01e7cbf1fb) 已通过[第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394)。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 
