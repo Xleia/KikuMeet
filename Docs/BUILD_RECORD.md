@@ -1,5 +1,20 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-30 · v0.4.1 (17)
+
+[develop 的 0483506](https://github.com/Xleia/KikuMeet/commit/0483506998838b001872b2b18be29f9ab82bb315) 将两个会议整理入口接入已有 AI 服务，新增逐次发送确认、失败回退和本次负责人更正。保留 Apple 模型及规则摘录，优化重复登记、姓名和期限识别，缩小分栏图形并减细笔画。[第 26 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52767148867/job/163322336816) 在 macos-26-intel 和 Xcode 26.6 上通过。
+
+| 范围 | 结果 |
+|---|---|
+| 本地与云端 | 工程和共享 Scheme 校验通过，24 项 Python 测试通过。另以构建 16 的真机截图复核连续分隔线，构建 17 的代码绘制样本通过，调反状态后按预期失败 |
+| SwiftPM | 77 项通过，0 失败。覆盖两种协议、请求字段、有效模型、错误返回、重复登记及姓名断句等 |
+| iOS 模拟器 | 126 项通过，0 失败，含共享测试。验证外部服务取消、失败后不再外发、已成功批次保留和本地规则隔离。DevicePipelineTests.swift 第 118 行仍有原有并发警告 |
+| iPhoneOS Release | [未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52767148867/artifacts/18248707081) 已下载。提交、版本、构建号、原 Bundle ID、仅音频后台模式、最低 iOS 26、arm64、CRC 和 SHA-256 已核对 |
+| 外部服务与真机 | 使用合成材料和模拟响应。未访问用户 AI 服务，未签名、未安装、未合并。服务实际效果、姓名听写、临时更正和横竖屏显示待[单独验收](V041_DEVELOPMENT.md) |
+
+- Asakai-unsigned.zip SHA-256 `88467168090a06b479903d8b98b61f2860fbac829f73b1500dbfb4c645634c7a`
+- KikuMeet-v0.4.1.ipa SHA-256 `af0f23ba7ec023b38b86121228e5d242d2c398650dc20c8d826db3792dccf91a`
+
 ## 2026-12-30 · v0.4.1 (16)
 
 `develop` 的 `15531ad` 实现 M04–M05、中文日期、红色左滑删除和方案 B 分栏箭头。[第 24 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52757989186) 在模拟器编译阶段失败，Swift 的隐式 `catch error` 遮蔽了同名视图状态。[88ef9c8](https://github.com/Xleia/KikuMeet/commit/88ef9c8e72edb4538841515f34fef016d86fd0d5) 将状态改名为 `failureMessage`，随后[第 25 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52759195186/job/163295309991) 在 macos-26-intel 和 Xcode 26.6 上通过。
