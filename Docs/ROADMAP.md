@@ -33,7 +33,7 @@
 | v0.3.1 (10) | 随 v0.3.3 整合构建，待真机验收 | [会前准备、日语汇报、按场授权、术语匹配与智能回答](V031_DEVELOPMENT.md) |
 | v0.3.2 (11) | 随 v0.3.3 整合构建，待真机验收 | [暂停续会、会议状态管理、原音源校验及可选后台采集](V032_DEVELOPMENT.md) |
 | v0.3.3 (12) | develop 已构建，待真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
-| v0.3.4 (13) | 历史字幕显示修复，待验证 | 放大照读时保留历史列表和正常分区尺寸，恢复时保持跟随或回看位置 |
+| v0.3.4 (13) | [5feeaaf](https://github.com/Xleia/KikuMeet/commit/5feeaaf64d0e267f4d5ad35cd5212706dbc1352e) 已提交，[第 21 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52694992338) 通过，待真机回归 | 放大照读时保留历史列表和正常分区尺寸，恢复时保持跟随或回看位置。详见[构建记录](BUILD_RECORD.md) |
 
 `main` 保持 v0.2.1。`develop` 在 v0.3.3 (12) 基础上修复 KM-033-01。v0.3.3 的 [ae9549b](https://github.com/Xleia/KikuMeet/commit/ae9549bc99a08d5fbea765be4918fc01e7cbf1fb) 已通过[第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394)。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 

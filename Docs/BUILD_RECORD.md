@@ -1,5 +1,23 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-30 · v0.3.4 (13)
+
+仅处理 KM-033-01。v0.3.3 长会暂停后恢复分区，3 次出现历史区空白，最新定稿仍可见。恢复历史列表后原记录仍在。修复改为隐藏列表并保留正常分区尺寸、滚动状态和跟随模式。隐藏时不接收触摸或辅助功能焦点。
+
+[`develop` 的 5feeaaf](https://github.com/Xleia/KikuMeet/commit/5feeaaf64d0e267f4d5ad35cd5212706dbc1352e) 通过[第 21 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52694992338/job/163080563471)，使用 macos-26-intel、Xcode 26.6 和 iOS 26.5 SDK。
+
+| 范围 | 结果 |
+|---|---|
+| 本地及云端 | 工程、Scheme 及 22 项 Python 测试通过。另用本地截图检查脚本检出旧版 3 组空白，正常对照通过 |
+| SwiftPM | 61 项通过，0 失败，涵盖放大时的分区尺寸和键盘优先布局 |
+| iOS 模拟器 | 99 项通过，0 失败，含上述共享测试。该结果不代表实际长会中的屏幕绘制已通过 |
+| iPhoneOS Release | [Asakai-unsigned](https://github.com/Xleia/KikuMeet/actions/runs/52694992338/artifacts/18217603133) 已下载，提交、版本、构建号、归档、CRC 和摘要已复核。arm64 未签名真机包，最低 iOS 26，保持 `com.asakai.practice` 和仅音频后台模式 |
+
+- ZIP SHA-256 为 `963dd82ca05667122aa44feec38f2c82d4b17d680237fdc222d3e811db142759`
+- IPA SHA-256 为 `3920de9f575271b4f2b64113fb61965de4dd16c53bc9eea24d693056f8eb548c`
+
+真机回归待确认。保留 [v0.3.3 真机清单](V033_DEVICE_CHECKLIST.md) 的独立验收状态。
+
 ## 2026-12-29 · v0.3.3 (12)
 
 [第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394/job/162514545334) 已通过。来源为 `develop` 的 [ae9549b](https://github.com/Xleia/KikuMeet/commit/ae9549bc99a08d5fbea765be4918fc01e7cbf1fb)，使用 macos-26-intel、Xcode 26.6 和 iOS 26.5 SDK。[第 19 次构建](https://github.com/Xleia/KikuMeet/actions/runs/52522764451) 因 SwiftUI 类型检查超时中止。修复将 MeetingView 拆为独立的视图属性，保留原布局和事件处理顺序。
