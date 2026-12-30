@@ -460,7 +460,7 @@ struct MeetingView: View {
                         .clipped().allowsHitTesting(split.bar > 0).accessibilityHidden(split.bar == 0)
                     ExpressionPanel(writer: writer, context: {
                         assistant.expressionContext(writer.input, transcript: model.transcript)
-                    }, typing: typing, expanded: $expanded, reading: $reading,
+                    }, typing: typing, sideBySide: side, expanded: $expanded, reading: $reading,
                                     openSettings: { tool = .ai }, openPhrases: { tool = .phrases })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(surface)
@@ -495,23 +495,29 @@ struct MeetingView: View {
         let inset: CGFloat = 6
         return GeometryReader { geo in
             let historyHeight = (side ? geo.size.height : historyPane) * 0.54
-            ZStack(alignment: .topLeading) {
-                // Keep the lazy list and its scroll position alive, even when paused
-                // with no incoming subtitle to trigger another layout pass.
-                HistoryFeed(model: model, jpSize: historySize, zhSize: historySize,
-                            language: captionLanguage, compact: true, follow: $follow)
-                    .frame(width: side ? max(0, historyPane - 2 * inset) : geo.size.width, height: historyHeight)
-                    .opacity(currentOnly ? 0 : 1)
-                    .allowsHitTesting(!currentOnly)
-                    .accessibilityHidden(currentOnly)
-                ScrollView {
-                    if typing { keyboardCaption }
-                    else { captionContent(compact: true) }
+            // Keep the list mounted at its normal size without letting its hidden
+            // width enlarge the active caption's line wrapping in landscape.
+            Color.clear
+                .overlay(alignment: .topLeading) {
+                    HistoryFeed(model: model, jpSize: historySize, zhSize: historySize,
+                                language: captionLanguage, compact: true, follow: $follow)
+                        .frame(width: side ? max(0, historyPane - 2 * inset) : geo.size.width, height: historyHeight)
+                        .opacity(currentOnly ? 0 : 1)
+                        .allowsHitTesting(!currentOnly)
+                        .accessibilityHidden(currentOnly)
                 }
-                .frame(height: currentOnly ? geo.size.height : max(0, geo.size.height - historyHeight))
-                .background(accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
-                .frame(maxHeight: .infinity, alignment: .bottom)
-            }
+                .overlay(alignment: .bottom) {
+                    ScrollView {
+                        Group {
+                            if typing { keyboardCaption }
+                            else { captionContent(compact: true) }
+                        }
+                        .frame(width: geo.size.width, alignment: .leading)
+                    }
+                    .frame(width: geo.size.width,
+                           height: currentOnly ? geo.size.height : max(0, geo.size.height - historyHeight))
+                    .background(accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+                }
         }.padding(.horizontal, inset)
     }
     private var emptyCaption: String {

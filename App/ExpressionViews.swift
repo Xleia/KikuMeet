@@ -46,6 +46,7 @@ struct ExpressionPanel: View {
     @ObservedObject var writer: ExpressionModel
     let context: () -> GenerationContext
     let typing: Bool
+    let sideBySide: Bool
     @Binding var expanded: Bool
     @Binding var reading: Bool
     let openSettings: () -> Void
@@ -62,14 +63,39 @@ struct ExpressionPanel: View {
         Button(action: action) { Image(systemName: symbol).frame(width: 44,height: 44).contentShape(Rectangle()) }
             .accessibilityLabel(label)
     }
+    private var readingSizeButton: some View {
+        Button { expanded.toggle() } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(expanded ? accent : accent.opacity(0.13))
+                if expanded {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(surface, lineWidth: 2)
+                        .overlay {
+                            Rectangle().fill(surface)
+                                .frame(width: sideBySide ? 2 : 18, height: sideBySide ? 14 : 2)
+                        }
+                        .frame(width: 20, height: 16)
+                } else {
+                    Image(systemName: "plus.magnifyingglass")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .frame(width: 36, height: 34)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(expanded ? "恢复分区" : "放大照读")
+    }
     private var title: some View {
         HStack(spacing: 0) {
             Label("我想说",systemImage: "square.and.pencil").font(.headline).lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 0)
             icon("clock.arrow.circlepath","生成历史及收藏") { history = true }
-            icon(expanded ? "arrow.down.forward.and.arrow.up.backward" : "arrow.up.right.and.arrow.down.left",
-                 expanded ? "恢复分区" : "放大照读") { expanded.toggle() }
+            readingSizeButton
             icon("viewfinder","全屏照读") { reading = true }.disabled(writer.current == nil || writer.working)
         }
     }

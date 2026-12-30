@@ -33,7 +33,8 @@
 | v0.3.1 (10) | 随 v0.3.3 整合构建，待真机验收 | [会前准备、日语汇报、按场授权、术语匹配与智能回答](V031_DEVELOPMENT.md) |
 | v0.3.2 (11) | 随 v0.3.3 整合构建，待真机验收 | [暂停续会、会议状态管理、原音源校验及可选后台采集](V032_DEVELOPMENT.md) |
 | v0.3.3 (12) | develop 已构建，待真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
-| v0.3.4 (13) | [5feeaaf](https://github.com/Xleia/KikuMeet/commit/5feeaaf64d0e267f4d5ad35cd5212706dbc1352e) 已提交，[第 21 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52694992338) 通过，待真机回归 | 放大照读时保留历史列表和正常分区尺寸，恢复时保持跟随或回看位置。详见[构建记录](BUILD_RECORD.md) |
+| v0.3.4 (13) | [5feeaaf](https://github.com/Xleia/KikuMeet/commit/5feeaaf64d0e267f4d5ad35cd5212706dbc1352e) 已提交，[第 21 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52694992338) 通过，短会恢复通过 | 竖屏 6 次、横屏 5 次恢复未见历史空白。放大时横屏左栏仍裁切，长会暂缓 |
+| v0.3.5 (14) | KM-034-01，待验证 | 隔离隐藏历史列表与字幕宽度，放大镜与横竖分区图标区分状态。保留全屏照读入口及辅助功能名称 |
 
 `main` 保持 v0.2.1。`develop` 在 v0.3.3 (12) 基础上修复 KM-033-01。v0.3.3 的 [ae9549b](https://github.com/Xleia/KikuMeet/commit/ae9549bc99a08d5fbea765be4918fc01e7cbf1fb) 已通过[第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394)。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 
@@ -142,7 +143,7 @@
 
 ## 9. 开发、验证与发布流程
 
-v0.3.4 使用新的构建号单独验证，原清单未通过项仍需保留。
+v0.3.5 仅回归短会。用同一组练习字幕，分别在横屏和竖屏检查放大、双语换行、恢复历史及按钮状态。横屏浅色可用 `Scripts/check_landscape_reading.py` 检查字幕右边缘和图标变化，配合真机读图。长会及原清单其他未通过项仍需保留。
 
 1. main 仅保留已经确认的稳定版本；新功能在 develop 或从 develop 派生的功能分支实施。开始工作前核对最新提交，避免覆盖其他修改。
 2. 每个版本先确定范围和验收清单，修改源码与对应测试，更新版本号、开发文档；非敏感偏好可保存，会议文本和音频不默认持久化。
