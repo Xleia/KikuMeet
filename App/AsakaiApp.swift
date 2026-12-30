@@ -33,7 +33,7 @@ private enum CaptionLanguage: String, CaseIterable, Hashable {
 }
 private enum Tool: String, Identifiable {
     case quick, resources, history, glossary, meter, demo, diagnostics, ai, phrases, preparation, report
-    case saveMeeting, archive
+    case saveMeeting, archive, digest
     var id: String { rawValue }
 }
 func clockText(_ seconds: TimeInterval) -> String {
@@ -272,6 +272,12 @@ struct MeetingView: View {
                         Button("保存本场") { tool = .saveMeeting }.frame(minHeight: 44)
                     }
                 }
+                if model.canSaveMeeting {
+                    Button { tool = .digest } label: {
+                        Label("会议摘要与待办", systemImage: "text.badge.checkmark")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
             }
         }
     }
@@ -437,7 +443,10 @@ struct MeetingView: View {
             if !assistant.preparation.topics.isEmpty { Button("日语汇报") { tool = .report } }
             Button("快捷设置 · 后台采集与 AI 授权") { tool = .quick }
             Button("全部历史字幕") { tool = .history }
-            if model.canSaveMeeting { Button("保存本场") { tool = .saveMeeting } }
+            if model.canSaveMeeting {
+                Button("会议摘要与待办") { tool = .digest }
+                Button("保存本场") { tool = .saveMeeting }
+            }
             if !active { Button("已保存的会议") { tool = .archive } }
             Button("智能回答与术语") { tool = .phrases }
             Button("IT 术语词库") { tool = .glossary }
@@ -747,7 +756,7 @@ struct MeetingView: View {
                 }
                 Section("关于") {
                     LabeledContent("软件", value: appName); LabeledContent("版本", value: model.version)
-                    Text("默认不保存字幕。结束后可手动加密保存到本机，已保存会议不会用于 AI 上下文。仅在确认发送问题或开启本场 AI 授权后才会外发所选内容。").font(.footnote).foregroundStyle(.secondary)
+                    Text("默认不保存字幕。结束后可手动加密保存到本机。会议摘要和待办仅在本机按次处理，已保存会议不会作为回答上下文。仅在确认发送问题或开启本场 AI 授权后才会外发所选内容。").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("设置")
         }
@@ -808,6 +817,7 @@ struct MeetingView: View {
         case .resources: Resources(model: model)
         case .history: HistorySheet(model: model, jpSize: jpSize, zhSize: zhSize, language: captionLanguage)
         case .saveMeeting: SaveMeetingView(model: model)
+        case .digest: MeetingDigestView(lines: SavedMeeting.finalLines(model.transcript.segments))
         case .archive: MeetingArchiveView()
         case .glossary: GlossaryView(data: $customGlossary, meeting: model)
         case .diagnostics: DiagnosticsView(model: model)

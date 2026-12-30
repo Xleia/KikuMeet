@@ -1,5 +1,18 @@
 import Foundation
 
+enum MeetingDate {
+    static let locale = Locale(identifier: "zh_Hans_CN")
+
+    static func text(_ date: Date, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy年M月d日 HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
 /// Explicit allowlist. Live meeting state, provisional text, error messages and AI
 /// context must never become part of the on-disk schema.
 struct SavedMeeting: Codable, Identifiable, Sendable, Equatable {
@@ -26,7 +39,11 @@ struct SavedMeeting: Codable, Identifiable, Sendable, Equatable {
         self.startedAt = startedAt
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.title = trimmed.isEmpty ? "未命名会议" : String(trimmed.prefix(80))
-        self.lines = segments.map { segment in
+        self.lines = Self.finalLines(segments)
+    }
+
+    static func finalLines(_ segments: [Segment]) -> [Line] {
+        segments.map { segment in
             let chinese: String?
             if case .translated(let text) = segment.translation { chinese = text }
             else { chinese = nil }

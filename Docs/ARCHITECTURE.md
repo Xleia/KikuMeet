@@ -1,6 +1,10 @@
 # KikuMeet 代码导读与架构
 
-本文对应 `develop` 的 [v0.4.0 (15)](../Config/Base.xcconfig)。App 与 SwiftPM 直接编译同一份 Core 源码。v0.2.2 引入的横屏布局、字幕语言、诊断和自定义术语见[上一版说明](V022_DEVELOPMENT.md)。
+本文对应 `develop` 的 [v0.4.1 (16)](../Config/Base.xcconfig)。App 与 SwiftPM 直接编译同一份 Core 源码。v0.2.2 引入的横屏布局、字幕语言、诊断和自定义术语见[上一版说明](V022_DEVELOPMENT.md)。
+
+## v0.4.1 会议整理
+
+会议结束后的定稿与已保存详情共用 [MeetingDigestView](../App/MeetingDigestView.swift)。仅点击生成或摘录后启动任务。[DigestEngine](../App/DigestEngine.swift) 为每批日语句子新建独立的本机模型会话，输入仅含编号和原文。[MeetingDigest](../Core/MeetingDigest.swift) 核对编号、数字及类别，并按原文提取任务字段。摘要与核对标记只存在于当前界面。查询、保存、实时回答与整理互相独立，不复用文字服务的发送授权。详见[边界与测试](V041_DEVELOPMENT.md)。
 
 ## 从哪里读起
 

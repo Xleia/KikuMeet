@@ -18,7 +18,7 @@ struct SaveMeetingView: View {
 
     private var defaultTitle: String {
         guard let date = model.meetingStartedAt else { return "未命名会议" }
-        return "会议 " + date.formatted(date: .numeric, time: .shortened)
+        return "会议 " + MeetingDate.text(date)
     }
 
     var body: some View {
@@ -35,7 +35,7 @@ struct SaveMeetingView: View {
                                 if text.count > 80 { title = String(text.prefix(80)) }
                             }
                         if let date = model.meetingStartedAt {
-                            LabeledContent("开始时间", value: date.formatted(date: .numeric, time: .shortened))
+                            LabeledContent("开始时间", value: MeetingDate.text(date))
                         }
                         LabeledContent("日语定稿", value: "\(model.transcript.segments.count) 条")
                         LabeledContent("已有中文译文", value: "\(translationCount) 条")
@@ -127,6 +127,8 @@ struct MeetingArchiveView: View {
                     Toggle("按会议日期筛选", isOn: $filterDay)
                     if filterDay {
                         DatePicker("开始日期", selection: $day, displayedComponents: .date)
+                            .environment(\.locale, MeetingDate.locale)
+                            .environment(\.calendar, Calendar(identifier: .gregorian))
                     }
                 }
                 results
@@ -187,7 +189,7 @@ struct MeetingArchiveView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(verbatim: record.title).font(.headline).lineLimit(2)
-                                    Text("\(date.formatted(date: .numeric, time: .shortened)) · \(record.count) 条定稿")
+                                    Text("\(MeetingDate.text(date)) · \(record.count) 条定稿")
                                         .foregroundStyle(.secondary).font(.subheadline)
                                 }.padding(.vertical, 4)
                             }
@@ -199,6 +201,7 @@ struct MeetingArchiveView: View {
                         Button(role: .destructive) {
                             confirmation = Removal(ids: [record.id], title: "删除「\(record.title)」？")
                         } label: { Label("删除", systemImage: "trash") }
+                        .tint(.red)
                     }
                 }
             } header: {
@@ -244,6 +247,7 @@ private struct SavedMeetingDetail: View {
     @State var query: String
     @State private var meeting: SavedMeeting?
     @State private var failed = false
+    @State private var showDigest = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -252,7 +256,10 @@ private struct SavedMeetingDetail: View {
                 List {
                     Section {
                         Text(verbatim: meeting.title).font(.title3.bold())
-                        Text(meeting.startedAt.formatted(date: .long, time: .shortened)).foregroundStyle(.secondary)
+                        Text(MeetingDate.text(meeting.startedAt)).foregroundStyle(.secondary)
+                        Button { showDigest = true } label: {
+                            Label("会议摘要与待办", systemImage: "text.badge.checkmark")
+                        }
                     }
                     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
                     let matches = meeting.lines.indices.filter { term.isEmpty || meeting.lines[$0].matches(term) }
@@ -276,6 +283,12 @@ private struct SavedMeetingDetail: View {
             } else { ProgressView() }
         }
         .navigationTitle("会议详情").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showDigest) {
+            if let meeting { MeetingDigestView(lines: meeting.lines) }
+        }
+        .onChange(of: phase) { _, value in
+            if value != .active { showDigest = false }
+        }
         .task(id: phase) {
             meeting = nil
             guard phase == .active else { return }

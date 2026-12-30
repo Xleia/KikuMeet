@@ -64,37 +64,30 @@ struct ExpressionPanel: View {
             .accessibilityLabel(label)
     }
     private var readingSizeIcon: some View {
-        // The arrow points in the direction the divider will move.
-        ZStack(alignment: .leading) {
+        // Left/right for columns, up/down for rows. Keep the outline unchanged.
+        ZStack {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .strokeBorder(lineWidth: 1.5)
-            Rectangle().frame(width: 2, height: 14).offset(x: 9.5)
-            Path { arrow in
-                arrow.move(to: CGPoint(x: 12.5, y: 8))
-                arrow.addLine(to: CGPoint(x: 17.5, y: 4.75))
-                arrow.addLine(to: CGPoint(x: 16.25, y: 7))
-                arrow.addLine(to: CGPoint(x: 23.5, y: 7))
-                arrow.addLine(to: CGPoint(x: 23.5, y: 9))
-                arrow.addLine(to: CGPoint(x: 16.25, y: 9))
-                arrow.addLine(to: CGPoint(x: 17.5, y: 11.25))
-                arrow.closeSubpath()
+                .strokeBorder(lineWidth: 1.6)
+            Path { path in
+                path.move(to: CGPoint(x: 7.6, y: 1))
+                path.addLine(to: CGPoint(x: 7.6, y: 15))
+                path.move(to: CGPoint(x: 18.6, y: 8))
+                path.addLine(to: CGPoint(x: 10.8, y: 8))
+                path.move(to: CGPoint(x: 14.1, y: 4.7))
+                path.addLine(to: CGPoint(x: 10.8, y: 8))
+                path.addLine(to: CGPoint(x: 14.1, y: 11.3))
             }
-            .fill()
+            .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
         }
-        .frame(width: 26, height: 16)
+        .frame(width: 22, height: 16)
         .rotationEffect(.degrees((sideBySide ? 0 : 90) + (expanded ? 180 : 0)))
-        .foregroundStyle(expanded ? surface : accent)
+        .foregroundStyle(accent)
     }
     private var readingSizeButton: some View {
         Button { expanded.toggle() } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(expanded ? accent : accent.opacity(0.13))
-                readingSizeIcon
-            }
-            .frame(width: 36, height: 34)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            readingSizeIcon
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(expanded ? "恢复分区" : "放大照读")

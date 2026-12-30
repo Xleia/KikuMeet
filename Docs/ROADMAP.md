@@ -35,7 +35,8 @@
 | v0.3.3 (12) | develop 已构建，待真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
 | v0.3.4 (13) | [5feeaaf](https://github.com/Xleia/KikuMeet/commit/5feeaaf64d0e267f4d5ad35cd5212706dbc1352e) 已提交，[第 21 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52694992338) 通过，短会恢复通过 | 竖屏 6 次、横屏 5 次恢复未见历史空白。放大时横屏左栏仍裁切，长会暂缓 |
 | v0.3.5 (14) | [cb160d2](https://github.com/Xleia/KikuMeet/commit/cb160d20b4116845a762a8c039e86ab4f6358d3b) 已提交，[第 22 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52742708009) 通过，KM-034-01 真机短会通过 | 横屏 3 轮、竖屏 6 轮，未见放大字幕裁切或恢复历史空白。放大时横转竖，纯图标跟随分区方向。长测暂缓 |
-| v0.4.0 (15) | [1e87b2a](https://github.com/Xleia/KikuMeet/commit/1e87b2af05b1823f0ded206fd3b52bc1291999cc) 已提交，[第 23 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52749759452) 通过，未安装，待真机验收 | 手动保存、查询、删除和新版照读箭头。见[本版验收清单](V040_DEVELOPMENT.md) |
+| v0.4.0 (15) | [1e87b2a](https://github.com/Xleia/KikuMeet/commit/1e87b2af05b1823f0ded206fd3b52bc1291999cc) 已提交，[第 23 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52749759452) 通过，真机短会通过 | 保存、查询、删除和照读箭头已回归。日期格式与左滑删除颜色转入 v0.4.1。锁屏、实际备份恢复和长测仍未验收 |
+| v0.4.1 (16) | 开发中，待验证 | M04–M05，会议日期、删除配色与方案 B 分栏箭头。见[验收清单](V041_DEVELOPMENT.md) |
 
 `main` 保持 v0.2.1。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 
@@ -121,7 +122,7 @@
 
 ## 7. v0.4 系列 — 会议管理
 
-v0.4.0 仅实现 M01–M03。默认只在内存中回看，会议结束后由用户逐场确认保存到本机。v0.4.1 和 v0.4.2 的范围见第 3 节。
+v0.4.0 实现 M01–M03，逐场确认后才保存到本机。v0.4.1 实现 M04–M05，整理与保存分别授权，整理结果不持久化。M06–M07 留到 v0.4.2。
 
 | ID | 优先级 | 功能 | 约束 |
 |---|---|---|---|
@@ -146,7 +147,7 @@ v0.4.0 仅实现 M01–M03。默认只在内存中回看，会议结束后由用
 
 ## 9. 开发、验证与发布流程
 
-v0.3.5 仅回归短会。用同一组练习字幕，分别在横屏和竖屏检查放大、双语换行、恢复历史及按钮状态。横屏浅色可用 `Scripts/check_landscape_reading.py` 检查字幕右边缘和图标变化，配合真机读图。长会及原清单其他未通过项仍需保留。
+用同一组练习字幕，分别在横屏和竖屏检查放大、双语换行、恢复历史及按钮状态。横屏浅色可用 `Scripts/check_landscape_reading.py` 检查字幕右边缘和分隔线位置，配合真机读图。v0.3.5 和 v0.4.0 的有底色按钮使用 `--legacy`。长会及原清单其他未通过项仍需保留。
 
 1. main 仅保留已经确认的稳定版本；新功能在 develop 或从 develop 派生的功能分支实施。开始工作前核对最新提交，避免覆盖其他修改。
 2. 每个版本先确定范围和验收清单，修改源码与对应测试，更新版本号、开发文档；非敏感偏好可保存，会议文本和音频不默认持久化。
@@ -159,6 +160,7 @@ v0.3.5 仅回归短会。用同一组练习字幕，分别在横屏和竖屏检�
 ## 10. 文档索引
 
 - [README 与安装说明](../README.md)
+- [v0.4.1 会议摘要与待办](V041_DEVELOPMENT.md)
 - [v0.4.0 本机会议记录与真机验收](V040_DEVELOPMENT.md)
 - [v0.3.3 IT 双向术语库](V033_DEVELOPMENT.md)
 - [v0.3.2 暂停与续会](V032_DEVELOPMENT.md)
