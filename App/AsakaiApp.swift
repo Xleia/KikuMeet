@@ -448,19 +448,16 @@ struct MeetingView: View {
             Divider()
             if !typing { errors.lineLimit(2) }
             GeometryReader { geo in
-                let length = side ? geo.size.width : geo.size.height
-                let bar: CGFloat = typing || expanded ? 0 : 14
-                let free = max(1, length - bar)
-                let ratio = expanded ? 0.25 : (wide ? wideRatio : tallRatio)
-                let available = max(0, free - (side ? 294 : 236))
-                let pane = typing ? max(0, free - (writer.input.count > 300 ? 82 : 60))
-                    : min(free * CGFloat(ratio), available)
+                let split = MeetingLayoutPolicy.Split(
+                    length: side ? geo.size.width : geo.size.height, side: side,
+                    ratio: wide ? wideRatio : tallRatio, expanded: expanded,
+                    keyboardEditorHeight: typing ? (writer.input.count > 300 ? 82 : 60) : nil)
                 layout {
-                    captionPane(currentOnly: typing || expanded, typing: typing)
-                        .frame(width: side ? pane : nil, height: side ? nil : pane).clipped()
-                    separator(wide: side, length: free)
-                        .frame(width: side ? bar : nil, height: side ? nil : bar)
-                        .clipped().allowsHitTesting(bar > 0).accessibilityHidden(bar == 0)
+                    captionPane(typing: typing, side: side, historyPane: split.historyPane)
+                        .frame(width: side ? split.pane : nil, height: side ? nil : split.pane).clipped()
+                    separator(wide: side, length: split.free)
+                        .frame(width: side ? split.bar : nil, height: side ? nil : split.bar)
+                        .clipped().allowsHitTesting(split.bar > 0).accessibilityHidden(split.bar == 0)
                     ExpressionPanel(writer: writer, context: {
                         assistant.expressionContext(writer.input, transcript: model.transcript)
                     }, typing: typing, expanded: $expanded, reading: $reading,
@@ -493,21 +490,29 @@ struct MeetingView: View {
         }
     }
 
-    private func captionPane(currentOnly: Bool, typing: Bool) -> some View {
-        GeometryReader { geo in
-            VStack(spacing: 0) {
-                if !currentOnly {
-                    HistoryFeed(model: model, jpSize: historySize, zhSize: historySize,
-                                language: captionLanguage, compact: true, follow: $follow)
-                }
+    private func captionPane(typing: Bool, side: Bool, historyPane: CGFloat) -> some View {
+        let currentOnly = typing || expanded
+        let inset: CGFloat = 6
+        return GeometryReader { geo in
+            let historyHeight = (side ? geo.size.height : historyPane) * 0.54
+            ZStack(alignment: .topLeading) {
+                // Keep the lazy list and its scroll position alive, even when paused
+                // with no incoming subtitle to trigger another layout pass.
+                HistoryFeed(model: model, jpSize: historySize, zhSize: historySize,
+                            language: captionLanguage, compact: true, follow: $follow)
+                    .frame(width: side ? max(0, historyPane - 2 * inset) : geo.size.width, height: historyHeight)
+                    .opacity(currentOnly ? 0 : 1)
+                    .allowsHitTesting(!currentOnly)
+                    .accessibilityHidden(currentOnly)
                 ScrollView {
                     if typing { keyboardCaption }
                     else { captionContent(compact: true) }
                 }
-                .frame(height: currentOnly ? geo.size.height : geo.size.height * 0.46)
+                .frame(height: currentOnly ? geo.size.height : max(0, geo.size.height - historyHeight))
                 .background(accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
-        }.padding(.horizontal, 6)
+        }.padding(.horizontal, inset)
     }
     private var emptyCaption: String {
         switch model.phase {

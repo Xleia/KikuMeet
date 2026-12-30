@@ -258,6 +258,31 @@ enum MeetingLayoutPolicy {
     static func usesLandscape(width: Double, height: Double) -> Bool {
         width >= 500 && width > height
     }
+
+    /// The hidden history keeps the normal split's extent while reading is enlarged.
+    struct Split {
+        let bar: CGFloat
+        let free: CGFloat
+        let pane: CGFloat
+        let historyPane: CGFloat
+
+        init(length: CGFloat, side: Bool, ratio: Double, expanded: Bool = false,
+             keyboardEditorHeight: CGFloat? = nil) {
+            let divider: CGFloat = 14
+            let editorMinimum: CGFloat = side ? 294 : 236
+            let normal = max(1, length - divider)
+            historyPane = min(normal * CGFloat(ratio), max(0, normal - editorMinimum))
+            bar = expanded || keyboardEditorHeight != nil ? 0 : divider
+            free = max(1, length - bar)
+            if let keyboardEditorHeight {
+                pane = max(0, free - keyboardEditorHeight)
+            } else if expanded {
+                pane = min(free * 0.25, max(0, free - editorMinimum))
+            } else {
+                pane = historyPane
+            }
+        }
+    }
 }
 struct HistoryFollowState: Equatable, Sendable {
     private(set) var following = true

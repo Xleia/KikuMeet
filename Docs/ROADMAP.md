@@ -1,6 +1,6 @@
 # KikuMeet 会议助手 — 后续开发路线图
 
-更新日期：2026-12-29
+更新日期：2026-12-30
 文档性质：持续维护的开发计划，不代表所有计划功能均已实现。具体版本以代码、Actions 与真机验收记录为准。
 
 ## 1. 产品目标与约束
@@ -33,8 +33,11 @@
 | v0.3.1 (10) | 随 v0.3.3 整合构建，待真机验收 | [会前准备、日语汇报、按场授权、术语匹配与智能回答](V031_DEVELOPMENT.md) |
 | v0.3.2 (11) | 随 v0.3.3 整合构建，待真机验收 | [暂停续会、会议状态管理、原音源校验及可选后台采集](V032_DEVELOPMENT.md) |
 | v0.3.3 (12) | develop 已构建，待真机验收 | [600 条中日双向 IT 术语、分类检索、例句与照读](V033_DEVELOPMENT.md) |
+| v0.3.4 (13) | 历史字幕显示修复，待验证 | 放大照读时保留历史列表和正常分区尺寸，恢复时保持跟随或回看位置 |
 
-`main` 保持 v0.2.1。`develop` 基于 [v0.3.0 (9)](V030_DEVELOPMENT.md) 整合 v0.3.1 至 v0.3.3，当前为 v0.3.3 (12)。[ae9549b](https://github.com/Xleia/KikuMeet/commit/ae9549bc99a08d5fbea765be4918fc01e7cbf1fb) 已通过[第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394)，IPA 已复核，待[真机验收](V033_DEVICE_CHECKLIST.md)。详见[跨版本审查与验收清单](V033_INTEGRATION_REVIEW.md)。
+`main` 保持 v0.2.1。`develop` 在 v0.3.3 (12) 基础上修复 KM-033-01。v0.3.3 的 [ae9549b](https://github.com/Xleia/KikuMeet/commit/ae9549bc99a08d5fbea765be4918fc01e7cbf1fb) 已通过[第 20 次 full 构建](https://github.com/Xleia/KikuMeet/actions/runs/52528188394)。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
+
+**KM-033-01 回归**　在竖屏自有练习会议中积累至少 130 条定稿，暂停并等翻译完成。记录历史末尾及当前字幕，连续放大照读和恢复分区三次。恢复后先截图再操作，不滑动、不打开历史页。检查两区均可见，再在回看位置重复，确认不被拉回末尾。点击回到最新后应恢复跟随。另测键盘弹收和横屏。iPhone 15 Pro Max 默认竖屏分区、浅色、相同暂停状态下可将截图从屏幕第 418 像素开始裁剪，用本地 Python 和 Pillow 运行 `python Scripts/check_history_restore.py before.png after.png` 辅助比对。截图不提交。
 
 详细实现见 [v0.2.1 开发记录](V021_DEVELOPMENT.md) 与 [v0.2.2 开发记录](V022_DEVELOPMENT.md)。
 
@@ -139,7 +142,7 @@
 
 ## 9. 开发、验证与发布流程
 
-`develop` 的 v0.3.3 已完成第 5 步，下一步是第 6 步真机验收。
+v0.3.4 使用新的构建号单独验证，原清单未通过项仍需保留。
 
 1. main 仅保留已经确认的稳定版本；新功能在 develop 或从 develop 派生的功能分支实施。开始工作前核对最新提交，避免覆盖其他修改。
 2. 每个版本先确定范围和验收清单，修改源码与对应测试，更新版本号、开发文档；非敏感偏好可保存，会议文本和音频不默认持久化。
