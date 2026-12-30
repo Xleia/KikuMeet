@@ -38,7 +38,7 @@
 | v0.4.0 (15) | [1e87b2a](https://github.com/Xleia/KikuMeet/commit/1e87b2af05b1823f0ded206fd3b52bc1291999cc) 已提交，[第 23 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52749759452) 通过，真机短会通过 | 保存、查询、删除和照读箭头已回归。日期格式与左滑删除颜色转入 v0.4.1。锁屏、实际备份恢复和长测仍未验收 |
 | v0.4.1 (16) | [88ef9c8](https://github.com/Xleia/KikuMeet/commit/88ef9c8e72edb4538841515f34fef016d86fd0d5) 已提交，[第 25 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52759195186) 通过，真机部分通过 | 日期、删除、旋转通过。本机模型受限，发现故障漏摘、听写和负责人问题 |
 | v0.4.1 (17) | [0483506](https://github.com/Xleia/KikuMeet/commit/0483506998838b001872b2b18be29f9ab82bb315) 已提交，[第 26 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52767148867) 通过，已装机 | 横竖屏短会验证摘要、待办、姓名、期限与规则对照。组合语音漏识别另行跟踪，长测未执行。图标终态正确，切换动画转入 v0.4.2 |
-| v0.4.2 (18) | 开发版，待构建和真机验收 | [M06 单场导出和缩放图标动画](V042_DEVELOPMENT.md)，不含多项目 |
+| v0.4.2 (18) | [707d826](https://github.com/Xleia/KikuMeet/commit/707d8269061bdf871b50b5dfdfae58efd192119d) 已提交，[第 27 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52782864110) 通过，未安装，待真机验收 | [M06 单场导出和缩放图标动画](V042_DEVELOPMENT.md)，不含多项目 |
 
 `main` 保持 v0.2.1。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 
@@ -162,7 +162,6 @@ v0.4.0 实现 M01–M03，逐场确认后才保存到本机。v0.4.1 实现 M04�
 ## 10. 文档索引
 
 - [v0.4.2 会议导出与动画验收](V042_DEVELOPMENT.md)
-
 - [README 与安装说明](../README.md)
 - [v0.4.1 会议摘要与待办](V041_DEVELOPMENT.md)
 - [v0.4.0 本机会议记录与真机验收](V040_DEVELOPMENT.md)

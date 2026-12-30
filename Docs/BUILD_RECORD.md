@@ -1,5 +1,20 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-31 · v0.4.2 (18)
+
+[develop 的 707d826](https://github.com/Xleia/KikuMeet/commit/707d8269061bdf871b50b5dfdfae58efd192119d) 增加单场 TXT 和 Markdown 导出，缩放图标保持外框固定，内部沿分栏轴翻转。[第 27 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52782864110/job/163376004083) 在 macos-26-intel 和 Xcode 26.6 上通过。
+
+| 范围 | 结果 |
+|---|---|
+| Windows 本地 | 工程与共享 Scheme 校验通过，24 项 Python 测试通过 |
+| SwiftPM | 82 项通过，0 失败。覆盖选项隔离、空译文、手动负责人、Markdown 特殊字符及 5,000 条字幕 |
+| iOS 模拟器 | 133 项通过，0 失败，含共享测试。验证两种类型的系统传输数据与预览一致，渲染并核对图标四个终态。DevicePipelineTests.swift 第 118 行原有并发警告仍在 |
+| iPhoneOS Release | [未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52782864110/artifacts/18255827139) 已下载。核对提交、模式、版本、构建号、原 Bundle ID、仅音频后台模式、最低 iOS 26、arm64、CRC 及 SHA-256 |
+| 真机 | 未签名、未安装、未合并。文件选取、分享、取消、动画中间帧和字幕恢复待[真机验收](V042_DEVELOPMENT.md) |
+
+- Asakai-unsigned.zip SHA-256 `dd46553728f90f9b80d1b332ac37661d50ccb5e8f3942fa3a3fd2ecf821dd6e5`
+- KikuMeet-v0.4.2.ipa SHA-256 `97d8e65f02081eca96b0fadbaeb1532e5ee97ad72898b606410294cd92760ea7`
+
 ## 2026-12-30 · v0.4.1 (17)
 
 [develop 的 0483506](https://github.com/Xleia/KikuMeet/commit/0483506998838b001872b2b18be29f9ab82bb315) 将两个会议整理入口接入已有 AI 服务，新增逐次发送确认、失败回退和本次负责人更正。保留 Apple 模型及规则摘录，优化重复登记、姓名和期限识别，缩小分栏图形并减细笔画。[第 26 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52767148867/job/163322336816) 在 macos-26-intel 和 Xcode 26.6 上通过。
