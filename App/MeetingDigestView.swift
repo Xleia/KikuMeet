@@ -8,7 +8,7 @@ struct MeetingDigestView: View {
     @State private var request: Bool?
     @State private var progress = ""
     @State private var output: DigestEngine.Output?
-    @State private var error: String?
+    @State private var failureMessage: String?
     @State private var showTasks = false
     @State private var reviewed: Set<Int> = []
 
@@ -47,7 +47,7 @@ struct MeetingDigestView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 reset()
-                error = "本次整理已中断，可重试或选择本机摘录。"
+                failureMessage = "本次整理已中断，可重试或选择本机摘录。"
             }
         }
     }
@@ -56,7 +56,7 @@ struct MeetingDigestView: View {
         request = nil
         output = nil
         progress = ""
-        error = nil
+        failureMessage = nil
         reviewed.removeAll()
         showTasks = false
     }
@@ -83,7 +83,7 @@ struct MeetingDigestView: View {
                     Label("使用本机规则摘录", systemImage: "text.quote")
                         .frame(minHeight: 44)
                 }
-                if let error { Text(error).foregroundStyle(.orange) }
+                if let failureMessage { Text(failureMessage).foregroundStyle(.orange) }
             } footer: {
                 Text("规则摘录按日语关键词归类，显示已有译文或日语原句，可能漏掉隐含表达。")
             }
