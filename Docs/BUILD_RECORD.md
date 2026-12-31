@@ -1,5 +1,19 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-31 · v0.4.3 (19)
+
+[develop 的 ec92c41](https://github.com/Xleia/KikuMeet/commit/ec92c41ae4160aac7e3363532c238071aa0c5af1) 在 [第 28 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52915597748/job/163823244352) 通过。运行器为 macos-26-intel，Xcode 26.6。
+
+| 范围 | 结果 |
+| --- | --- |
+| Windows 本地 | 工程与共享 Scheme 校验通过，24 项 Python 测试通过。未在 Windows 执行 Swift 或 iOS 编译 |
+| Actions | 工程、打包检查和 24 项 Python 测试通过。SwiftPM 核心 88 项通过，0 失败 |
+| iOS 模拟器 | 142 项通过，0 失败，包含共享测试。原有资源准备测试的并发警告位于 DevicePipelineTests.swift 第 131 行 |
+| iPhoneOS Release | 已下载[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52915597748/artifacts/18309907360)，核对构建模式、提交、版本、构建号、com.asakai.practice、最低 iOS 26.0、仅音频后台模式、arm64、CRC、产物 ZIP 和 IPA 校验值 |
+| 真机 | 未签名、未安装。听写准确率、末句完整性、术语对照、翻译体验及图标切换待[横竖屏验收](V043_DEVELOPMENT.md)。未合并 main |
+
+KikuMeet-v0.4.3.ipa 的 SHA-256 为 `2b57f83750035961a103620e1c40cec9f0d2da4d380bedd6e321d116800f49ec`。
+
 ## 2026-12-31 · v0.4.2 (18)
 
 [develop 的 707d826](https://github.com/Xleia/KikuMeet/commit/707d8269061bdf871b50b5dfdfae58efd192119d) 增加单场 TXT 和 Markdown 导出，缩放图标保持外框固定，内部沿分栏轴翻转。[第 27 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52782864110/job/163376004083) 在 macos-26-intel 和 Xcode 26.6 上通过。
