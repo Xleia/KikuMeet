@@ -8,12 +8,72 @@ struct AudioSpan: Equatable, Sendable {
     func precedes(_ other: Self) -> Bool { end <= other.start }
     func overlaps(_ other: Self) -> Bool { !precedes(other) && !other.precedes(self) }
 }
+struct CaptionPart: Equatable, Sendable {
+    let span: AudioSpan
+    var text: String
+}
 struct RecognitionEvent: Sendable {
     let session: UUID
     let span: AudioSpan
     let text: String
     let final: Bool
     var alternatives: [String] = []
+    var parts: [CaptionPart] = []
+}
+
+/// Hold only unfinished finals. Volatile hypotheses never become part of a saved row.
+struct CaptionAssembler {
+    private(set) var pending: RecognitionEvent?
+    private(set) var callbacks = 0
+
+    mutating func flush() -> RecognitionEvent? {
+        defer { pending = nil }
+        return pending
+    }
+
+    mutating func accept(_ input: RecognitionEvent, late: Bool = false) -> [RecognitionEvent] {
+        guard input.final, input.span.valid else { return [input] }
+        callbacks += 1
+        let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !late else { return [input] }
+        var ready = [RecognitionEvent]()
+        var next = input
+        if let prior = flush() {
+            if prior.session == input.session, prior.span == input.span {
+                if prior.text == input.text { pending = prior; return [] }
+                // The recognizer superseded the entire unpublished range.
+            } else if prior.session == input.session, prior.parts.contains(CaptionPart(span: input.span, text: input.text)) {
+                pending = prior
+                return []
+            } else if let joined = combine(prior, with: input, text: text) {
+                next = joined
+            } else {
+                ready.append(prior)
+                // Let Transcript adjudicate overlapping finals before any further joins.
+                if input.span.start < prior.span.end { return ready + [input] }
+            }
+        }
+        if let end = text.last, "。！？!?".contains(end) || next.text.count >= 96 || next.parts.count >= 16 {
+            ready.append(next)
+        } else {
+            pending = next
+        }
+        return ready
+    }
+
+    private func combine(_ prior: RecognitionEvent, with input: RecognitionEvent, text: String) -> RecognitionEvent? {
+        let gap = input.span.start - prior.span.end
+        let previous = prior.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let boundary = ["別件", "次に", "ところで", "話は変わ", "はい、", "いいえ、"].contains { text.hasPrefix($0) }
+        guard prior.session == input.session, (0...400_000).contains(gap),
+              !boundary, !text.contains("："), !text.contains(": "),
+              previous != text, prior.text.count + input.text.count <= 96,
+              input.span.end - prior.span.start <= 12_000_000 else { return nil }
+        let parts = prior.parts.isEmpty ? [CaptionPart(span: prior.span, text: prior.text)] : prior.parts
+        return RecognitionEvent(session: input.session, span: .init(start: prior.span.start, end: input.span.end),
+                                text: prior.text + input.text, final: true,
+                                parts: parts + [CaptionPart(span: input.span, text: input.text)])
+    }
 }
 struct SourceToken: Equatable, Sendable {
     let session: UUID
@@ -52,6 +112,7 @@ struct Segment: Identifiable, Equatable, Sendable {
     var recognitionRun: UUID?
     // Only the current recognition revision. Never part of SavedMeeting or the translation input.
     var alternatives: [String] = []
+    var parts: [CaptionPart] = []
 }
 
 /// Timing of accepted text changes, using seconds since capture started.
@@ -103,6 +164,18 @@ struct Transcript: Sendable {
     private var indexByID: [UUID: Int] = [:]
     private var provisionalSpan: AudioSpan?
     // All finalized rows remain in memory for this meeting. No disk persistence.
+    func overlapsHistory(_ event: RecognitionEvent) -> Bool {
+        guard let last = segments.last else { return false }
+        return event.span.start < last.span.end - offsetUS
+    }
+
+    func nearbyJapanese(for row: Segment) -> String {
+        guard let i = indexByID[row.id], let run = row.recognitionRun else { return "" }
+        return segments[max(0, i - 2)...min(segments.count - 1, i + 2)]
+            .filter { $0.id != row.id && $0.recognitionRun == run &&
+                max(row.span.start - $0.span.end, $0.span.start - row.span.end) <= 30_000_000 }
+            .map { String($0.japanese.prefix(120)) }.joined(separator: "\n")
+    }
 
     mutating func begin(_ id: UUID = UUID()) -> UUID {
         clear(); session = id; recognitionID = id; return id
@@ -181,10 +254,14 @@ struct Transcript: Sendable {
     }
     mutating func ingest(_ input: RecognitionEvent, elapsed: TimeInterval? = nil) -> TranscriptChange {
         guard recognitionID == input.session, input.span.valid,
-              input.span.end <= Int64.max - offsetUS else { return .unchanged }
+              input.span.end <= Int64.max - offsetUS,
+              input.parts.allSatisfy({ $0.span.valid && $0.span.start >= input.span.start &&
+                  $0.span.end <= input.span.end }) else { return .unchanged }
         let span = AudioSpan(start: offsetUS + input.span.start, end: offsetUS + input.span.end)
         let event = RecognitionEvent(session: input.session, span: span, text: input.text, final: input.final,
-                                     alternatives: input.alternatives)
+                                     alternatives: input.alternatives, parts: input.parts.map {
+            CaptionPart(span: .init(start: offsetUS + $0.span.start, end: offsetUS + $0.span.end), text: $0.text)
+        })
         let oldPreview = provisional
         let (decision, token) = apply(event)
         events.record(event, decision: decision, elapsed: elapsed)
@@ -266,6 +343,17 @@ struct Transcript: Sendable {
            segments[overlapping].map({ $0.originalJapanese ?? $0.japanese }).joined() == text {
             return (.replay, nil)
         }
+        // A replay of the first syllable must not truncate the rest of a joined row.
+        if overlapping.count == 1, let index = overlapping.first, !segments[index].parts.isEmpty,
+           event.span != segments[index].span, event.span.start >= segments[index].span.start,
+           event.span.end <= segments[index].span.end {
+            var parts = segments[index].parts
+            guard let part = parts.firstIndex(where: { $0.span == event.span }) else { return (.ambiguous, nil) }
+            if parts[part].text.trimmingCharacters(in: .whitespacesAndNewlines) == text { return (.replay, nil) }
+            parts[part].text = event.text
+            return apply(RecognitionEvent(session: event.session, span: segments[index].span,
+                                          text: parts.map(\.text).joined(), final: true, parts: parts))
+        }
         if let index = overlapping.first(where: { segments[$0].userConfirmed }) {
             let row = segments[index]
             if overlapping.count == 1, event.span == row.span,
@@ -289,6 +377,7 @@ struct Transcript: Sendable {
             segments[index].span = event.span
             segments[index].japanese = text
             segments[index].alternatives = alternatives
+            segments[index].parts = event.parts
             segments[index].revision += 1
             segments[index].translationAttempt = 0
             segments[index].translation = .pending
@@ -300,7 +389,7 @@ struct Transcript: Sendable {
             for index in overlapping { indexByID.removeValue(forKey: segments[index].id) }
         }
         let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0,
-                          recognitionRun: event.session, alternatives: alternatives)
+                          recognitionRun: event.session, alternatives: alternatives, parts: event.parts)
         // The normal append updates only one index. A late insertion or a
         // replacement shifts the suffix, so rebuild only that part.
         segments.replaceSubrange(overlapping, with: CollectionOfOne(row))

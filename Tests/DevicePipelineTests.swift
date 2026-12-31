@@ -27,8 +27,48 @@ final class DevicePipelineTests: XCTestCase {
         XCTAssertEqual(SpeechResources.reportingOptions(fast: false), [.volatileResults])
         for speed in [false, true] {
             XCTAssertEqual(SpeechResources.reportingOptions(fast: speed, terminology: true),
-                           [.volatileResults, .alternativeTranscriptions])
+                           [.volatileResults])
         }
+    }
+
+    func testLocalTranslationRecoversOnceAndNeverRetriesInvalidText() async throws {
+        var calls = 0
+        let value = try await AppleTranslation.withLocalRetry {
+            calls += 1
+            if calls == 1 { throw TranslationError.notInstalled }
+            return "尚未结束。"
+        }
+        XCTAssertEqual(value, "尚未结束。")
+        XCTAssertEqual(calls, 2)
+        calls = 0
+        do {
+            _ = try await AppleTranslation.withLocalRetry {
+                calls += 1
+                throw TranslationError.nothingToTranslate
+            }
+            XCTFail("Invalid text should not succeed")
+        } catch TranslationError.nothingToTranslate {}
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testMissingResourcesAndCancellationStayLocal() async throws {
+        var calls = 0
+        do {
+            _ = try await AppleTranslation.withLocalRetry {
+                calls += 1
+                throw TranslationError.notInstalled
+            }
+            XCTFail("Missing resources should not succeed")
+        } catch is MissingTranslationResources {}
+        XCTAssertEqual(calls, 2)
+        let work = Task {
+            try await AppleTranslation.withLocalRetry {
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw TranslationError.internalError
+            }
+        }
+        do { _ = try await work.value; XCTFail("Cancelled work must stop") }
+        catch is CancellationError {}
     }
 
     func testPeakMeterDetectsNearFullScaleInEitherChannel() throws {
@@ -130,14 +170,18 @@ final class DevicePipelineTests: XCTestCase {
         XCTAssertEqual(model.phase, .idle)
     }
 
-    @MainActor func testSuccessfulResourceRefreshClearsOldPreparationError() async {
-        let model = MeetingModel()
+    func testSuccessfulResourceRefreshClearsOldPreparationError() async {
+        let model = await MeetingModel()
         await model.prepareTranslationResources { throw AppFailure("unavailable") }
-        XCTAssertNotNil(model.translationResourceError)
-        let task = model.refreshResources(checkSpeech: { .installed }, checkTranslation: { .installed })
+        await MainActor.run { XCTAssertNotNil(model.translationResourceError) }
+        let task = await MainActor.run {
+            model.refreshResources(checkSpeech: { .installed }, checkTranslation: { .installed })
+        }
         await task?.value
-        XCTAssertNil(model.translationResourceError)
-        XCTAssertTrue(model.languageReady)
+        await MainActor.run {
+            XCTAssertNil(model.translationResourceError)
+            XCTAssertTrue(model.languageReady)
+        }
         XCTAssertFalse(model.busy)
     }
 

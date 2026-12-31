@@ -113,7 +113,6 @@ struct MeetingView: View {
     @AppStorage("v030.history") private var historySize = 0
     @State private var page: Page = .home
     @State private var tool: Tool?
-    @State private var correction: Segment?
     @State private var confirmStart = false
     @State private var confirmClear = false
     @State private var loaded = false
@@ -186,7 +185,9 @@ struct MeetingView: View {
                 if phase == .background {
                     reading = false; softKeyboard = false
                     UIApplication.shared.isIdleTimerDisabled = false
-                    model.background(); tool = nil; correction = nil; confirmStart = false; confirmClear = false
+                    model.background()
+                    if model.historyCorrection == nil { tool = nil }
+                    confirmStart = false; confirmClear = false
                 }
             }
     }
@@ -227,7 +228,7 @@ struct MeetingView: View {
             .onChange(of: model.visibleReply?.rowID) { _, _ in tone = .confirm }
             .onChange(of: model.visibleReply?.question) { _, _ in tone = .confirm }
             .sheet(item: $tool) { item in toolView(item).preferredColorScheme(scheme).tint(accent) }
-            .sheet(item: $correction) { row in CaptionEditor(model: model, row: row).preferredColorScheme(scheme).tint(accent) }
+            .sheet(item: $model.correction) { edit in CaptionEditor(model: model, edit: edit).preferredColorScheme(scheme).tint(accent) }
             .alert("开始新会议", isPresented: $confirmStart) {
                 Button("取消", role: .cancel) {}
                 Button(hasHistory || writer.hasWork ? "确认并开始新会议" : "确认并开始") { model.authorized = true; startNow() }
@@ -389,7 +390,7 @@ struct MeetingView: View {
             Toggle(isOn: $terminology) {
                 VStack(alignment: .leading) {
                     Text("IT 术语增强（实验）")
-                    Text("使用本机日语识别，暂停速度优先。点铅笔可查看结合识别备选和词库的建议，不自动改字。")
+                    Text("暂停速度优先，结合本轮相邻字幕和词库排列候选。点铅笔预览，不自动改字。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -548,7 +549,7 @@ struct MeetingView: View {
             Color.clear
                 .overlay(alignment: .topLeading) {
                     HistoryFeed(model: model, jpSize: historySize, zhSize: historySize,
-                                language: captionLanguage, compact: true, follow: $follow, correction: $correction)
+                                language: captionLanguage, compact: true, follow: $follow, correction: $model.correction)
                         .frame(width: side ? max(0, historyPane - 2 * inset) : geo.size.width, height: historyHeight)
                         .opacity(currentOnly ? 0 : 1)
                         .allowsHitTesting(!currentOnly)
@@ -617,7 +618,7 @@ struct MeetingView: View {
                         Text(latest.correctionLabel).font(.caption2).foregroundStyle(.secondary)
                     }
                     .frame(minHeight: 44)
-                    .withCaptionPencil(latest, selection: $correction, enabled: model.canCorrect)
+                    .withCaptionPencil(latest, selection: $model.correction, enabled: model.canCorrect)
                     if captionLanguage.showsJapanese {
                         if let prefix = model.transcript.leadingContext {
                             Text("接上句 · " + prefix).font(.footnote).foregroundStyle(.secondary)
@@ -638,7 +639,7 @@ struct MeetingView: View {
                         }
                     }
                 }.padding(.horizontal, 10).padding(.bottom, 10).frame(maxWidth: .infinity, alignment: .leading)
-                    .captionLongPress(latest, selection: $correction, enabled: model.canCorrect)
+                    .captionLongPress(latest, selection: $model.correction, enabled: model.canCorrect)
             } else if model.transcript.provisional.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(emptyCaption).font(.title3)
@@ -871,7 +872,7 @@ private struct HistoryFeed: View {
     let language: CaptionLanguage
     var compact = false
     @Binding var follow: HistoryFollowState
-    @Binding var correction: Segment?
+    @Binding var correction: CaptionDraft?
     @State private var position = ScrollPosition(idType: UUID.self)
     @State private var userMoving = false
     @AppStorage("v030.timestamps") private var showTime = true
@@ -984,7 +985,6 @@ private struct HistoryFeed: View {
     }
 }
 private struct HistorySheet: View {
-    @State private var correction: Segment?
     @State private var showSave = false
     @State private var showExport = false
     @ObservedObject var model: MeetingModel
@@ -995,8 +995,8 @@ private struct HistorySheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            HistoryFeed(model: model, jpSize: jpSize, zhSize: zhSize, language: language, follow: $follow, correction: $correction).padding(8)
-                .sheet(item: $correction) { row in CaptionEditor(model: model, row: row) }
+            HistoryFeed(model: model, jpSize: jpSize, zhSize: zhSize, language: language, follow: $follow, correction: $model.historyCorrection).padding(8)
+                .sheet(item: $model.historyCorrection) { edit in CaptionEditor(model: model, edit: edit) }
                 .navigationTitle("本场全部历史").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { MeetingControls(model: model) }
@@ -1185,7 +1185,8 @@ struct DiagnosticsView: View {
                     LabeledContent("接近满幅的采样次数", value: "\(metrics.nearClipSamples)")
                     LabeledContent("最近连续低电平", value: String(format: "%.1f s", metrics.quietSeconds))
                     LabeledContent("临时结果回调", value: "\(events.volatileCallbacks)")
-                    LabeledContent("定稿回调 / 接纳", value: "\(events.finalCallbacks) / \(events.acceptedFinals)")
+                    LabeledContent("原始定稿回调", value: "\(model.rawFinalCount)")
+                    LabeledContent("组句后 / 接纳", value: "\(events.finalCallbacks) / \(events.acceptedFinals)")
                     LabeledContent("历史行数", value: "\(model.transcript.segments.count)")
                     LabeledContent("结果最晚音频位置", value: String(format: "%.1f s", events.latestAudioEnd))
                     LabeledContent("末次结果到达时间", value: events.latestCallbackAt.map { String(format: "%.1f s", $0) } ?? "未收到")

@@ -28,28 +28,51 @@ enum MicrophonePermission: String {
 protocol TextTranslationService: Sendable {
     func translate(_ text: String) async throws -> String
 }
+struct MissingTranslationResources: LocalizedError {
+    var errorDescription: String? { "日中翻译资源暂不可用。可重试本句，若持续失败，请结束采集后检查并准备日中翻译。" }
+}
 struct AppleTranslation: TextTranslationService {
     static let source = Locale.Language(identifier: "ja")
     static let target = Locale.Language(identifier: "zh-Hans")
     static func status() async -> LanguageAvailability.Status {
         await LanguageAvailability().status(from: source, to: target)
     }
+    // Only an installed-language session decides whether a sentence can translate.
+    // Availability is for the resource screen; a transient status must not veto edits.
+    static func withLocalRetry(_ attempt: () async throws -> String) async throws -> String {
+        for index in 0...1 {
+            try Task.checkCancellation()
+            do {
+                let output = try await attempt()
+                try Task.checkCancellation()
+                guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw AppFailure("翻译为空，请重试。")
+                }
+                return output
+            } catch {
+                try Task.checkCancellation()
+                let missing = TranslationError.notInstalled ~= error
+                guard missing || (TranslationError.internalError ~= error) else { throw error }
+                if index == 1 {
+                    if missing { throw MissingTranslationResources() }
+                    throw error
+                }
+                try await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        throw MissingTranslationResources()
+    }
     func translate(_ text: String) async throws -> String {
-        try Task.checkCancellation()
-        guard await Self.status() == .installed else { throw AppFailure("翻译语言未就绪，请停止采集，准备日中翻译资源后重试。") }
-        try Task.checkCancellation()
-        // Keep the non-Sendable session local to one request. A cancelled request
-        // may still finish in the framework, but cannot publish a result.
-        let session = TranslationSession(installedSource: Self.source, target: Self.target)
-        let response = try await session.translate(text)
-        try Task.checkCancellation()
-        guard !response.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppFailure("翻译为空，请重试。") }
-        return response.targetText
+        try await Self.withLocalRetry {
+            let session = TranslationSession(installedSource: Self.source, target: Self.target)
+            return try await session.translate(text).targetText
+        }
     }
 }
 @MainActor enum SpeechResources {
     nonisolated static func reportingOptions(fast: Bool, terminology: Bool = false) -> Set<SpeechTranscriber.ReportingOption> {
-        if terminology { return [.volatileResults, .alternativeTranscriptions] }
+        // Build 20 produced many single-character finals with explicit alternatives.
+        if terminology { return [.volatileResults] }
         return fast ? [.volatileResults, .fastResults] : [.volatileResults]
     }
     static func module(fast: Bool, terminology: Bool = false) async throws -> SpeechTranscriber {

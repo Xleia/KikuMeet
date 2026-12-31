@@ -35,6 +35,9 @@ enum CaptionLanguageRules {
         }
         if source.contains("単体テスト") { replace("单体测试", "单元测试") }
         if source.contains("登録画面") { replace("注册画面", "注册页面") }
+        if source.contains("申請システム"), !source.contains("要求システム") {
+            replace("请求系统", "申请系统")
+        }
         if source.contains("調査の途中経過") {
             for phrase in ["调查途中的经过", "调查的途中经过", "调查的中间经过", "调查的中途经过"] {
                 replace(phrase, "调查进展")
@@ -70,38 +73,57 @@ enum CaptionSuggestions {
         return (groups.custom + groups.builtIns).filter { $0.showInCaptions != false }
     }
 
-    static func find(in text: String, custom: [GlossaryEntry], alternatives: [String] = []) -> [CaptionSuggestion] {
+    static func find(in text: String, custom: [GlossaryEntry], alternatives: [String] = [],
+                     context: String = "") -> [CaptionSuggestion] {
         guard !text.isEmpty else { return [] }
         let entries = allowed(custom)
         var hits = [CaptionSuggestion]()
+        let financial = ["預金", "金利", "融資", "銀行", "借入", "ローン", "債券", "年率", "利息", "利回り", "％", "%"].contains { text.contains($0) }
         func offer(_ heard: String, _ entry: GlossaryEntry) {
             guard !heard.isEmpty, heard != entry.term else { return }
+            if financial && entry.term == "リリース" { return }
             var start = text.startIndex
             while hits.count < 3, start < text.endIndex,
                   let range = text.range(of: heard, options: .literal, range: start..<text.endIndex) {
+                start = range.upperBound
+                if heard == "よりス" && !(text[..<range.lowerBound].hasSuffix("の") &&
+                    text[range.upperBound...].hasPrefix("について")) { continue }
+                if heard == "3体テスト", text[..<range.lowerBound].last?.isNumber == true { continue }
                 let preview = text.replacingCharacters(in: range, with: entry.term)
                 if !hits.contains(where: { $0.preview == preview }) {
                     hits.append(.init(heard: heard, replacement: entry.term, meaning: entry.meaning, preview: preview))
                 }
-                start = range.upperBound
             }
         }
-        let financial = ["預金", "金利", "融資", "銀行", "借入", "ローン", "債券", "年率", "利息", "利回り", "％", "%"].contains { text.contains($0) }
         let software = ["システム", "本番", "アプリ", "バージョン", "デプロイ", "ソフトウェア"].contains { text.contains($0) }
+        let evidence = text + "\n" + context
+        let application = ["申請", "承認", "登録画面", "保存ボタン"].contains { evidence.contains($0) }
+        let migration = ["切り替え", "移行", "現行システム", "旧システム"].contains { evidence.contains($0) }
+        let releaseWords = ["利率", "リ率", "リリス", "リリーク", "よりス"]
         if !financial, software,
            let release = entries.first(where: { $0.term == "リリース" }) {
-            offer("利率", release)
-            offer("リ率", release)
-            offer("リリス", release)
+            for word in releaseWords { offer(word, release) }
         }
-        if text.contains("リリース") || text.contains("デプロイ") || text.contains("利率") || text.contains("リ率"),
-           let system = entries.first(where: { $0.term == "新システム" }) {
-            for word in ["浸水システム", "神水システム", "人生システム"] where !financial {
-                offer(word, system)
+        let releaseContext = (releaseWords + ["リリース", "デプロイ"]).contains { text.contains($0) }
+        if !financial && (releaseContext || application || migration) {
+            // A misheard しんせい is ambiguous. Only the user can pick a meaning.
+            let request = custom.last(where: { $0.term == "申請システム" }) ??
+                GlossaryEntry(term: "申請システム", reading: "しんせいシステム", meaning: "申请系统")
+            let order = migration && !application ? ["新システム", request.term] : [request.term, "新システム"]
+            for term in order {
+                guard let entry = term == request.term ? request : entries.first(where: { $0.term == term }),
+                      entry.showInCaptions != false else { continue }
+                for word in ["浸水システム", "神水システム", "人生システム", "人経システム", "修正システム"] {
+                    offer(word, entry)
+                }
             }
         }
-        if text.contains("テスト"), let unit = entries.first(where: { $0.term == "単体テスト" }) {
+        if let unit = entries.first(where: { $0.term == "単体テスト" }) {
             offer("団体テスト", unit)
+            if ["修正", "登録画面", "結合テスト", "実装", "コード"].contains(where: { evidence.contains($0) }) {
+                offer("単体セット", unit)
+                offer("3体テスト", unit)
+            }
         }
         // Use an alternative only if it changes one localized term. Never offer a
         // whole different hypothesis that also rewrites a name, number or deadline.

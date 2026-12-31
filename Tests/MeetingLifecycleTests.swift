@@ -143,6 +143,48 @@ final class MeetingLifecycleTests: XCTestCase {
         XCTAssertTrue(model.canSaveMeeting)
     }
 
+    @MainActor func testDrainPublishesJoinedNegationAndUnpunctuatedTail() async throws {
+        let model = MeetingModel(translator: TestTranslation())
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        let id = model.meetingID
+        model.startDrain(id, pausing: false) {
+            model.receive(self.event(id, "まだ終わっていませ"))
+            XCTAssertTrue(model.transcript.segments.isEmpty)
+            model.receive(.init(session: id, span: .init(start: 1_000_000, end: 1_200_000), text: "ん。", final: true))
+            model.receive(.init(session: id, span: .init(start: 1_200_000, end: 1_600_000), text: "続き", final: true))
+        }
+        await settle(model)
+        XCTAssertEqual(model.rawFinalCount, 3)
+        XCTAssertEqual(model.transcript.segments.map(\.translation), [.translated("译 まだ終わっていません。"), .translated("译 続き")])
+        XCTAssertEqual(model.phase, .idle)
+    }
+
+    @MainActor func testDraftSurvivesRecreatedEditorAndBackgroundButNotNewMeeting() async throws {
+        var t = Transcript()
+        let id = t.begin()
+        _ = t.accept(event(id, "人生システム"))
+        let row = try XCTUnwrap(t.segments.first)
+        let model = MeetingModel(transcript: t)
+        for path in [\MeetingModel.correction, \MeetingModel.historyCorrection] {
+            model[keyPath: path] = CaptionDraft(row)
+            let draft = try XCTUnwrap(model[keyPath: path])
+            draft.text = "4320"
+            model.background(); model.foreground()
+            let reopened = CaptionEditor(model: model, edit: try XCTUnwrap(model[keyPath: path]))
+            XCTAssertEqual(reopened.edit.text, "4320")
+            XCTAssertTrue(draft.matches(model.transcript.row(id: row.id)))
+            XCTAssertEqual(model.transcript.segments.first?.japanese, row.japanese)
+            var changed = row; changed.revision += 1
+            XCTAssertFalse(draft.matches(changed))
+            model[keyPath: path] = nil
+        }
+        model.historyCorrection = CaptionDraft(row)
+        model.clear()
+        XCTAssertNil(model.historyCorrection)
+        XCTAssertNil(model.correction)
+    }
+
     @MainActor func testDrainTimeoutRejectsLateFinalAndKeepsPause() async {
         let model = MeetingModel(translator: TestTranslation())
         model.authorized = true

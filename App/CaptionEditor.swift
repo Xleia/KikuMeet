@@ -7,17 +7,35 @@ extension Segment {
     }
 }
 
-extension View {
-    func captionLongPress(_ row: Segment, selection: Binding<Segment?>, enabled: Bool) -> some View {
-        contentShape(Rectangle())
-            .onLongPressGesture { if enabled { selection.wrappedValue = row } }
-            .accessibilityAction(named: Text("修正这条字幕")) { if enabled { selection.wrappedValue = row } }
+// Owned by the meeting, never by a transient sheet or a scrolling row.
+final class CaptionDraft: ObservableObject, Identifiable {
+    let id = UUID()
+    let row: Segment
+    @Published var text: String
+
+    init(_ row: Segment) {
+        self.row = row
+        text = row.japanese
     }
 
-    func withCaptionPencil(_ row: Segment, selection: Binding<Segment?>, enabled: Bool) -> some View {
+    func matches(_ current: Segment?) -> Bool {
+        guard let current else { return false }
+        return current.id == row.id && current.revision == row.revision &&
+            current.recognitionConflict == row.recognitionConflict
+    }
+}
+
+extension View {
+    func captionLongPress(_ row: Segment, selection: Binding<CaptionDraft?>, enabled: Bool) -> some View {
+        contentShape(Rectangle())
+            .onLongPressGesture { if enabled { selection.wrappedValue = CaptionDraft(row) } }
+            .accessibilityAction(named: Text("修正这条字幕")) { if enabled { selection.wrappedValue = CaptionDraft(row) } }
+    }
+
+    func withCaptionPencil(_ row: Segment, selection: Binding<CaptionDraft?>, enabled: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
             self
-            Button { selection.wrappedValue = row } label: {
+            Button { selection.wrappedValue = CaptionDraft(row) } label: {
                 Image(systemName: "pencil")
                     .font(.body.weight(.medium))
                     .foregroundStyle(accent)
@@ -37,21 +55,17 @@ extension View {
 struct CaptionEditor: View {
     @ObservedObject var model: MeetingModel
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: String
+    @ObservedObject var edit: CaptionDraft
     @State private var choices = [CaptionSuggestion]()
     @State private var choicesFor: String?
-    let row: Segment
-
-    init(model: MeetingModel, row: Segment) {
+    init(model: MeetingModel, edit: CaptionDraft) {
         self.model = model
-        self.row = row
-        _draft = State(initialValue: row.japanese)
+        self.edit = edit
     }
 
-    private var stale: Bool {
-        guard let current = model.transcript.row(id: row.id) else { return true }
-        return row.revision != current.revision || row.recognitionConflict != current.recognitionConflict
-    }
+    private var row: Segment { edit.row }
+    private var draft: String { edit.text }
+    private var stale: Bool { !edit.matches(model.transcript.row(id: row.id)) }
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -65,13 +79,13 @@ struct CaptionEditor: View {
                         Text(verbatim: conflict)
                     }
                     if let original = row.originalJapanese {
-                        Button("恢复原文到草稿") { draft = original }
+                        Button("恢复原文到草稿") { edit.text = original }
                     }
                 }
                 if choicesFor == draft && !choices.isEmpty && !stale {
                     Section("可能的用词 · 点选预览") {
                         ForEach(choices) { item in
-                            Button { draft = item.preview } label: {
+                            Button { edit.text = item.preview } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("\(item.heard) → \(item.replacement) · \(item.meaning)").font(.headline)
                                     Text(verbatim: item.preview).font(.subheadline).foregroundStyle(.secondary)
@@ -81,7 +95,7 @@ struct CaptionEditor: View {
                     }
                 }
                 Section {
-                    TextField("输入日语", text: $draft, axis: .vertical)
+                    TextField("输入日语", text: $edit.text, axis: .vertical)
                         .lineLimit(2...8)
                         .autocorrectionDisabled()
                         .accessibilityLabel("编辑当前日语定稿")
@@ -115,15 +129,17 @@ struct CaptionEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(draft != row.japanese)
         .task(id: draft) {
             let text = draft
             if text != row.japanese {
                 do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
             }
             let alternatives = text == row.japanese ? row.alternatives : []
+            let context = model.terminology ? model.transcript.nearbyJapanese(for: row) : ""
             let custom = ITGlossary.decode(UserDefaults.standard.data(forKey: "v022.customGlossary") ?? Data())
             let result = await Task.detached(priority: .userInitiated) {
-                CaptionSuggestions.find(in: text, custom: custom, alternatives: alternatives)
+                CaptionSuggestions.find(in: text, custom: custom, alternatives: alternatives, context: context)
             }.value
             if !Task.isCancelled && draft == text { choices = result; choicesFor = text }
         }

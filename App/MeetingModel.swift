@@ -63,6 +63,11 @@ import CoreMedia
     private let capture = AudioCapture()
     private let translator: any TextTranslationService
     private var runID: UUID?
+    private var assembler = CaptionAssembler()
+    private var fragmentTimer: Task<Void, Never>?
+    var rawFinalCount: Int { assembler.callbacks }
+    @Published var correction: CaptionDraft?
+    @Published var historyCorrection: CaptionDraft?
     private let uptime: () -> TimeInterval
     private var previousMetrics = AudioMetrics()
     private var analyzer: SpeechAnalyzer?
@@ -397,6 +402,27 @@ import CoreMedia
     }
     func receive(_ event: RecognitionEvent) {
         guard runID == event.session, (phase == .running && capture.isAccepting) || drainingAt != nil else { return }
+        guard event.final else { publish(event); return }
+        let previous = assembler.pending?.span
+        let ready = assembler.accept(event, late: transcript.overlapsHistory(event))
+        for final in ready { publish(final) }
+        if previous == assembler.pending?.span { return }
+        fragmentTimer?.cancel()
+        guard assembler.pending != nil else { return }
+        cancelPreview()
+        let id = event.session
+        fragmentTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            guard !Task.isCancelled, self?.runID == id else { return }
+            self?.flushFragments(automatic: true)
+        }
+    }
+    private func flushFragments(automatic: Bool = false) {
+        fragmentTimer?.cancel()
+        fragmentTimer = nil
+        if let final = assembler.flush(), final.session == runID { publish(final, automatic: automatic) }
+    }
+    private func publish(_ event: RecognitionEvent, automatic: Bool = true) {
         let callbackTime = drainingAt.map { timeline.elapsed(at: $0) + uptime() - $0 } ?? elapsed
         // Provisional translation has its own revision token and never writes a final row.
         objectWillChange.send()
@@ -406,7 +432,7 @@ import CoreMedia
                 replyPin.reconcile(transcript)
                 cancelRetiredTranslations()
             }
-            assistant.received(transcript, allowAutomatic: !inBackground && drainingAt == nil)
+            assistant.received(transcript, allowAutomatic: automatic && !inBackground && drainingAt == nil)
             translate(token)
             if change.latestChanged, let latest = transcript.segments.last {
                 if drainingAt == nil { updateReplies(latest) }
@@ -421,6 +447,7 @@ import CoreMedia
         previewTask?.cancel()
     }
     private func syncPreview() {
+        guard assembler.pending == nil else { cancelPreview(); return }
         guard quickChinese, phase == .running, capture.isAccepting,
               translationStatus.isReady, let id = runID,
               transcript.provisional.count >= 6 else {
@@ -502,6 +529,9 @@ import CoreMedia
                     guard !Task.isCancelled,
                           self.completeTranslation(token, .failed(error.localizedDescription)) else { return }
                     self.translationMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
+                    if error is MissingTranslationResources {
+                        self.translationStatus = .unavailable("日中翻译暂不可用，请重新检查")
+                    }
                     self.translationError = error.localizedDescription
                 }
             }
@@ -615,6 +645,7 @@ import CoreMedia
 
     private func finishDrain(_ id: UUID, warning: String?) {
         guard runID == id, let end = drainingAt else { return }
+        flushFragments()
         let pausing = phase == .pausing
         errorMessage = warning ?? (transcript.provisional.isEmpty ? nil : "末句未定稿，未写入正式字幕。")
         if pausing {
@@ -631,6 +662,7 @@ import CoreMedia
     func pause(reason: String? = nil) {
         guard phase == .running, mode == .live else { return }
         if reason == nil && drainInput(pausing: true) { return }
+        flushFragments()
         timeline.pause(at: uptime(), reason: reason, transcript: transcript, preview: previewTranslation)
         errorMessage = reason
         transcript.pauseRecognition()
@@ -678,6 +710,7 @@ import CoreMedia
     }
 
     private func releaseInput(keepingMeeting: Bool) {
+        flushFragments()
         runID = nil
         drainingAt = nil
         drainTimeout?.cancel(); drainTimeout = nil
@@ -709,6 +742,8 @@ import CoreMedia
     }
     private func resetMeeting(liveID: UUID? = nil) {
         objectWillChange.send()
+        assembler = CaptionAssembler()
+        correction = nil; historyCorrection = nil
         if let liveID { _ = transcript.begin(liveID) } else { transcript.clear() }
         writer.reset()
         replyPin.clear(); replies = []; replySource = "固定句库"

@@ -119,10 +119,33 @@ final class CoreTests: XCTestCase {
         let original = "浸水システムのリ率について確認します"
         let first = try XCTUnwrap(CaptionSuggestions.find(in: original, custom: []).first)
         XCTAssertEqual(first.preview, "浸水システムのリリースについて確認します")
-        let second = try XCTUnwrap(CaptionSuggestions.find(in: first.preview, custom: []).first)
+        let second = try XCTUnwrap(CaptionSuggestions.find(in: first.preview, custom: [], context: "旧システムから移行").first)
         XCTAssertEqual(second.preview, "新システムのリリースについて確認します")
         XCTAssertTrue(CaptionSuggestions.find(in: "銀行システムで預金の利率を確認します", custom: [],
                                              alternatives: ["銀行システムで預金のリリースを確認します"]).isEmpty)
+    }
+
+    func testApplicationSystemCandidatesAndGuardrails() throws {
+        for heard in ["人生", "浸水", "人経", "修正"] {
+            let original = heard + "システムのリリークについて確認します"
+            let release = try XCTUnwrap(CaptionSuggestions.find(in: original, custom: []).first)
+            XCTAssertEqual(release.preview, heard + "システムのリリースについて確認します")
+            let neutral = CaptionSuggestions.find(in: release.preview, custom: [])
+            XCTAssertEqual(Set(neutral.prefix(2).map(\.replacement)), ["申請システム", "新システム"])
+            let options = CaptionSuggestions.find(in: release.preview, custom: [], context: "登録画面の保存ボタン")
+            XCTAssertEqual(options.first?.preview, "申請システムのリリースについて確認します")
+            XCTAssertEqual(options.first?.meaning, "申请系统")
+        }
+        let disabled = GlossaryEntry(term: "申請システム", reading: "", meaning: "申请系统", showInCaptions: false)
+        XCTAssertFalse(CaptionSuggestions.find(in: "人生システムの利率", custom: [disabled]).contains { $0.replacement == disabled.term })
+        XCTAssertEqual(CaptionSuggestions.find(in: "人経システムのよりスについて", custom: []).first?.replacement, "リリース")
+        XCTAssertFalse(CaptionSuggestions.find(in: "システムのよりスムーズな動作", custom: []).contains { $0.replacement == "リリース" })
+        for heard in ["3体テスト", "単体セット"] {
+            XCTAssertEqual(CaptionSuggestions.find(in: "修正と" + heard, custom: []).first?.preview, "修正と単体テスト")
+        }
+        XCTAssertFalse(CaptionSuggestions.find(in: "修正と13体テスト", custom: []).contains { $0.replacement == "単体テスト" })
+        XCTAssertEqual(CaptionLanguageRules.naturalChinese("请求系统的释放", source: "申請システムのリリース"), "申请系统的发布")
+        XCTAssertEqual(CaptionLanguageRules.naturalChinese("请求系统", source: "要求システム"), "请求系统")
     }
 
     func testOnlyLocalizedGlossaryAlternativeCanBeOffered() {
@@ -197,6 +220,66 @@ final class CoreTests: XCTestCase {
     private func event(_ id: UUID, _ start: Int64, _ end: Int64, _ text: String, _ final: Bool = true) -> RecognitionEvent {
         .init(session: id, span: .init(start: start, end: end), text: text, final: final)
     }
+    func testAssemblePracticeSplitsBeforeTranslationWithoutInventingWords() {
+        let groups = [["申", "請システムの", "利", "率", "について始めましょう", "。"],
+                      ["5時まで", "に調", "査の途中経過を共有してくださ", "い。"],
+                      ["影", "響", "調査はまだ終わっていませ", "ん。"],
+                      ["保", "存ボタンを ", "2", "回押すと同じ申請が 2件登録されるんで", "す。"]]
+        var t = Transcript(), buffer = CaptionAssembler()
+        let id = t.begin()
+        var start: Int64 = 0
+        for parts in groups {
+            for (i, text) in parts.enumerated() {
+                let ready = buffer.accept(event(id, start, start + 250_000, text))
+                XCTAssertEqual(ready.count, i == parts.count - 1 ? 1 : 0)
+                for final in ready { XCTAssertNotNil(t.accept(final)) }
+                start += 270_000
+            }
+        }
+        XCTAssertNil(buffer.flush())
+        XCTAssertEqual(buffer.callbacks, groups.flatMap { $0 }.count)
+        XCTAssertEqual(t.segments.map(\.japanese), groups.map { $0.joined() })
+        XCTAssertEqual(t.events.acceptedFinals, 4)
+    }
+
+    func testJoinedPartReplayRevisionAndManualProtection() throws {
+        var t = Transcript(), buffer = CaptionAssembler()
+        let id = t.begin()
+        let head = event(id, 0, 200, "新")
+        XCTAssertTrue(buffer.accept(head).isEmpty)
+        let joined = try XCTUnwrap(buffer.accept(event(id, 200, 600, "システムです。")).first)
+        let old = try XCTUnwrap(t.accept(joined))
+        XCTAssertNil(t.accept(head))
+        XCTAssertEqual(t.row(for: old)?.japanese, "新システムです。")
+        let token = try XCTUnwrap(t.accept(event(id, 0, 200, "現行")))
+        XCTAssertEqual(t.row(for: token)?.japanese, "現行システムです。")
+        XCTAssertFalse(t.complete(old, .translated("旧译")))
+        let row = try XCTUnwrap(t.row(for: token))
+        XCTAssertNotNil(t.correct(row, to: "申請システムです。"))
+        XCTAssertNil(t.accept(head))
+        XCTAssertEqual(t.segments.first?.japanese, "申請システムです。")
+        XCTAssertEqual(t.segments.first?.recognitionConflict, "新システムです。")
+    }
+
+    func testAssemblyBoundariesAndLocalContext() throws {
+        var t = Transcript(), buffer = CaptionAssembler()
+        let id = t.begin(), other = UUID()
+        XCTAssertTrue(buffer.accept(event(id, 0, 200, "確認")).isEmpty)
+        XCTAssertEqual(buffer.accept(event(id, 200, 300, "仮", false)).first?.final, false)
+        XCTAssertEqual(buffer.accept(event(id, 200, 400, "確認")).first?.text, "確認")
+        XCTAssertEqual(buffer.accept(event(id, 400, 800, "別件です。")).map(\.text), ["確認", "別件です。"])
+        XCTAssertTrue(buffer.accept(event(id, 800, 900, "保留")).isEmpty)
+        XCTAssertEqual(buffer.accept(event(id, 501_000, 502_000, "登録画面")).first?.text, "保留")
+        XCTAssertEqual(buffer.accept(event(other, 0, 150, "別")).first?.text, "登録画面")
+        XCTAssertEqual(buffer.flush()?.text, "別")
+        _ = t.accept(event(id, 0, 100, "人生システム"))
+        let row = try XCTUnwrap(t.segments.first)
+        _ = t.accept(event(id, 100, 200, "申請"))
+        t.pauseRecognition(); t.resumeRecognition(other, elapsed: 1)
+        _ = t.accept(event(other, 0, 500, "移行"))
+        XCTAssertEqual(t.nearbyJapanese(for: row), "申請")
+    }
+
     func testVolatileRevisionAndRevocation() {
         var t = Transcript(); let id = t.begin()
         XCTAssertNil(t.accept(event(id, 0, 100, "調査", false)))

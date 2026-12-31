@@ -10,7 +10,7 @@
 | Actions | 工程、打包检查和 Python 24 项通过。SwiftPM 核心 94 项通过，0 失败。新增 6 项覆盖候选隔离、连续纠错、重叠定稿和中文措辞 |
 | iOS 模拟器 | 148 项通过，0 失败，含共享测试。资源准备测试原有的 Swift 6 并发警告位于 DevicePipelineTests.swift 第 135 行 |
 | iPhoneOS Release | 本机回读[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52927190847/artifacts/18315425758)，核对提交、full 模式、版本 0.4.3 (20)、com.asakai.practice、最低 iOS 26.0、仅音频后台模式、arm64、CRC 及 ZIP 和 IPA 的 SHA-256 |
-| 真机 | 未安装。按[横竖屏清单](V043_DEVELOPMENT.md)复测铅笔入口、日语首选、漏句、纠错、中文自然度及导出。未合并 main |
+| 真机 | 已覆盖安装。复测 8 组，T09 限应用内快照与预览通过，T02 异常中断受阻。T01、T04、T06、T07、T08、T10 未通过。详见[构建 21 对照清单](V043_DEVELOPMENT.md)。未合并 main |
 
 KikuMeet-v0.4.3.ipa 的 SHA-256 为 `a4e36e129060aea136efb1af49897477b7f205f3d081055703b4511f70dfab3a`。
 
