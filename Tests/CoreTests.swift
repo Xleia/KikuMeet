@@ -6,6 +6,117 @@ import XCTest
 #endif
 
 final class CoreTests: XCTestCase {
+    func testCorrectRestoreAndRejectStaleTranslation() throws {
+        var t = Transcript(); let id = t.begin()
+        let first = try XCTUnwrap(t.accept(event(id, 0, 200, "利率")))
+        let row = try XCTUnwrap(t.segments.first)
+        XCTAssertNil(t.correct(row, to: "   "))
+        XCTAssertNil(t.correct(row, to: row.japanese))
+        let updated = try XCTUnwrap(t.correct(row, to: "リリース"))
+        XCTAssertFalse(t.complete(first, .translated("利率")))
+        XCTAssertNil(t.correct(row, to: "古い"))
+        XCTAssertTrue(t.complete(updated, .translated("发布")))
+        let lines = SavedMeeting.finalLines(t.segments)
+        XCTAssertEqual(lines.first?.japanese, "リリース")
+        XCTAssertEqual(lines.first?.chinese, "发布")
+        XCTAssertEqual(MeetingDigest.sources(lines).first?.japanese, "リリース")
+        let export = MeetingExport(lines: lines, startedAt: Date())
+        for format in MeetingExport.Format.allCases {
+            let file = try XCTUnwrap(export.render(format, parts: [.japanese, .chinese]))
+            XCTAssertTrue(file.contains("リリース"))
+            XCTAssertTrue(file.contains("发布"))
+            XCTAssertFalse(file.contains("利率"))
+        }
+        t.stop()
+        let corrected = try XCTUnwrap(t.segments.first)
+        XCTAssertEqual(corrected.originalJapanese, "利率")
+        t.resumeTextWork()
+        let restored = try XCTUnwrap(t.correct(corrected, to: "利率"))
+        XCTAssertNil(t.segments.first?.originalJapanese)
+        XCTAssertNil(SavedMeeting.finalLines(t.segments).first?.chinese)
+        XCTAssertFalse(t.complete(updated, .translated("过期")))
+        XCTAssertTrue(t.complete(restored, .translated("利率")))
+        XCTAssertEqual(lines.first?.chinese, "发布")
+        XCTAssertNil(t.accept(event(id, 200, 300, "旧回调")))
+    }
+
+    func testSlidingFinalKeepsVerifiedTailAndExistingTranslation() throws {
+        var t = Transcript(); let id = t.begin()
+        let first = try XCTUnwrap(t.accept(event(id, 0, 500, "5時までに")))
+        XCTAssertTrue(t.complete(first, .translated("5 点前")))
+        let tail = try XCTUnwrap(t.accept(event(id, 100, 800, "5時までに共有してください。")))
+        XCTAssertEqual(t.segments.map(\.japanese), ["5時までに", "共有してください。"])
+        XCTAssertEqual(t.row(for: tail)?.span.start, 500)
+        XCTAssertEqual(t.leadingChinese, "5 点前")
+        XCTAssertEqual(t.events.finalCallbacks, 2)
+    }
+    func testWideRevisionProtectsEditedSpanAndSurfacesConflict() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 50, "利率"))
+        let target = try XCTUnwrap(t.segments.first)
+        _ = t.correct(target, to: "リリース")
+        _ = t.accept(event(id, 50, 100, "します"))
+        XCTAssertNil(t.accept(event(id, 0, 130, "利率しますか")))
+        XCTAssertEqual(t.segments.map(\.japanese), ["リリース","します"])
+        XCTAssertEqual(t.segments.first?.recognitionConflict, "利率しますか")
+        XCTAssertNil(t.accept(event(id, 0, 50, "利率")))
+        t.clear()
+        XCTAssertTrue(t.segments.isEmpty)
+    }
+
+    func testTranslationAndSafeContinuations() {
+        XCTAssertLessThan(CaptionLanguageRules.previewDelayMS("本日は行いません。"),
+                          CaptionLanguageRules.previewDelayMS("本日は行いませ"))
+        XCTAssertEqual(CaptionLanguageRules.translationInput("ええと、今日はまだリリースしません。"), "今日はまだリリースしません。")
+        XCTAssertEqual(CaptionLanguageRules.translationInput("ええと、"), "ええと、")
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 500_000, "佐藤さん、"))
+        _ = t.accept(event(id, 600_000, 900_000, "5時までに"))
+        XCTAssertEqual(t.leadingContext, "佐藤さん、")
+        _ = t.accept(event(id, 910_000, 1_200_000, "共有してください。"))
+        XCTAssertEqual(t.leadingContext, "佐藤さん、5時までに")
+        XCTAssertNil(t.leadingChinese)
+        _ = t.accept(event(id, 1_300_000, 1_500_000, "別件ですが、"))
+        XCTAssertNil(t.leadingContext)
+        t.pauseRecognition()
+        let next = UUID()
+        t.resumeRecognition(next, elapsed: 1.5)
+        _ = t.accept(event(next, 0, 100, "確認します。"))
+        XCTAssertNil(t.leadingContext)
+    }
+
+    func testRevisionAndSelectionCannotCrossMeetings() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 500, "確認"))
+        let draft = try XCTUnwrap(t.segments.last)
+        _ = t.accept(event(id, 0, 510, "確認しません"))
+        XCTAssertNil(t.correct(draft, to: "確認します"))
+        let revised = try XCTUnwrap(t.segments.last)
+        let next = t.begin()
+        _ = t.accept(event(next, 0, 510, "確認しません"))
+        XCTAssertNil(t.correct(revised, to: "確認します"))
+        XCTAssertNil(t.accept(event(id, 510, 620, "前の会議")))
+        XCTAssertEqual(t.segments.count, 1)
+    }
+
+    func testConservativeLocalCandidates() throws {
+        let text = "新システムの利率について確認します"
+        let hit = try XCTUnwrap(CaptionSuggestions.find(in: text, custom: []).first)
+        XCTAssertEqual(hit.replacement, "リリース")
+        XCTAssertEqual(hit.preview, "新システムのリリースについて確認します")
+        XCTAssertEqual(hit.meaning, "发布")
+        XCTAssertTrue(CaptionSuggestions.find(in: "預金の利率を確認します", custom: []).isEmpty)
+        let off = GlossaryEntry(term: "リリース", reading: "", meaning: "发布", showInCaptions: false)
+        XCTAssertTrue(CaptionSuggestions.find(in: text, custom: [off]).isEmpty)
+        XCTAssertFalse(CaptionSuggestions.hints(custom: [off]).contains("リリース"))
+        XCTAssertEqual(CaptionSuggestions.find(in: "システムの利率と利率", custom: []).map(\.preview),
+                       ["システムのリリースと利率","システムの利率とリリース"])
+        XCTAssertTrue(CaptionSuggestions.hints(custom: []).contains("単体テスト"))
+        XCTAssertLessThanOrEqual(CaptionSuggestions.hints(custom: []).count, 100)
+        let item = GlossaryEntry(term: "デプロイ", reading: "デプロイ", meaning: "部署", aliases: "デプロィ")
+        XCTAssertEqual(CaptionSuggestions.find(in: "デプロィ", custom: [item]).first?.preview, "デプロイ")
+    }
+
     private func event(_ id: UUID, _ start: Int64, _ end: Int64, _ text: String, _ final: Bool = true) -> RecognitionEvent {
         .init(session: id, span: .init(start: start, end: end), text: text, final: final)
     }

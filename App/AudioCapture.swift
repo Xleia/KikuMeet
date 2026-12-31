@@ -20,9 +20,14 @@ struct AudioSnapshot: Sendable {
 
 /// Closing is idempotent and never waits for the main actor on the tap.
 final class CaptureGate: Sendable {
-    private let open = Atomic<Bool>(true)
-    func isOpen() -> Bool { open.load(ordering: .acquiring) }
-    @discardableResult func close() -> Bool { open.exchange(false, ordering: .acquiringAndReleasing) }
+    // Only the worker may drain frames accepted before a voluntary stop.
+    private let state = Atomic<Int>(0)
+    func isOpen() -> Bool { state.load(ordering: .acquiring) == 0 }
+    func canConsume() -> Bool { state.load(ordering: .acquiring) != 2 }
+    func beginDrain() -> Bool {
+        state.compareExchange(expected: 0, desired: 1, ordering: .acquiringAndReleasing).exchanged
+    }
+    @discardableResult func close() -> Bool { state.exchange(2, ordering: .acquiringAndReleasing) != 2 }
 }
 
 /// A buffer belongs exclusively to the tap, the FIFO, or the worker. Only the
@@ -166,18 +171,24 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         } catch { stop(); throw error }
     }
     var isAccepting: Bool { gate?.isOpen() == true }
-    func stop() {
-        gate?.close(); gate = nil
+    @discardableResult
+    func stop(drain: Bool = false) -> Task<Void, Never>? {
+        let draining = drain && gate?.beginDrain() == true
+        if !draining { gate?.close() }
+        gate = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
         if tapInstalled { engine?.inputNode.removeTap(onBus: 0); tapInstalled = false }
         engine?.stop(); engine = nil
         frames?.finish(); frames = nil
-        worker?.cancel(); worker = nil
+        let remaining = worker
+        if !draining { remaining?.cancel() }
+        worker = nil
         meterTask?.cancel(); meterTask = nil
         if activeSession {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             activeSession = false
         }
+        return draining ? remaining : nil
     }
     nonisolated private static func failureHandler(gate: CaptureGate, handler: @escaping @MainActor @Sendable (String) -> Void) -> @Sendable (String) -> Void {
         { message in if gate.close() { Task { @MainActor in handler(message) } } }
@@ -222,8 +233,8 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             var lastMeter: TimeInterval = -1
             var metrics = AudioMetrics()
             for await frame in stream {
-                guard !Task.isCancelled, gate.isOpen() else { break }
-                guard matches(rule) else { fail("音源发生变化，已停止。"); break }
+                guard !Task.isCancelled, gate.canConsume() else { break }
+                guard !gate.isOpen() || matches(rule) else { fail("音源发生变化，已停止。"); break }
                 let buffer = frame.value
                 defer { pool.recycle(buffer) }
                 metrics.recordInput(frames: Int(buffer.frameLength), rate: buffer.format.sampleRate)
@@ -251,7 +262,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                         guard let converter, converter.inputFormat == buffer.format else { throw AppFailure("采样率或声道改变") }
                         output = try convert(buffer, using: converter)
                     }
-                    guard gate.isOpen(), matches(rule) else { fail("音源已改变，停止处理"); break }
+                    guard !Task.isCancelled, gate.canConsume(), !gate.isOpen() || matches(rule) else { fail("音源已改变，停止处理"); break }
                     if output.frameLength > 0 {
                         switch input.yield(AnalyzerInput(buffer: output)) {
                         case .enqueued: metrics.recordSubmitted(frames: Int(output.frameLength), rate: output.format.sampleRate)

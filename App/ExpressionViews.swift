@@ -45,7 +45,6 @@ private struct DraftEditor: UIViewRepresentable {
 struct ReadingSizeIcon: View {
     let sideBySide: Bool
     let expanded: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Match the neighbouring toolbar symbols without shrinking the hit target.
@@ -64,11 +63,13 @@ struct ReadingSizeIcon: View {
             .stroke(style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
             // Mirror only the strokes in the local split axis. The frame stays still.
             .scaleEffect(x: expanded ? -1 : 1, y: 1)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: expanded)
         }
         .frame(width: 17, height: 12.5)
         .rotationEffect(.degrees(sideBySide ? 0 : 90))
-        .animation(nil, value: sideBySide)
+        .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
         .foregroundStyle(accent)
     }
 }

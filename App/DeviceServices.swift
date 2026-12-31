@@ -51,13 +51,20 @@ struct AppleTranslation: TextTranslationService {
     nonisolated static func reportingOptions(fast: Bool) -> Set<SpeechTranscriber.ReportingOption> {
         fast ? [.volatileResults, .fastResults] : [.volatileResults]
     }
-    static func module(fast: Bool) async throws -> SpeechTranscriber {
+    static func module(fast: Bool, terminology: Bool = false) async throws -> any SpeechModule {
+        if terminology {
+            guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja-JP")) else {
+                throw AppFailure("设备不支持日语听写，请关闭 IT 术语增强后重新检查。")
+            }
+            return DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation],
+                                        reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange])
+        }
         guard SpeechTranscriber.isAvailable else { throw AppFailure("此设备不支持 SpeechTranscriber；不启用网络识别。") }
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja-JP")) else { throw AppFailure("设备不支持 ja-JP 识别。检查系统版本与语言资源。") }
         return SpeechTranscriber(locale: locale, transcriptionOptions: [],
                                  reportingOptions: reportingOptions(fast: fast), attributeOptions: [.audioTimeRange])
     }
-    static func prepare(_ module: SpeechTranscriber) async throws {
+    static func prepare(_ module: any SpeechModule) async throws {
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             try await request.downloadAndInstall()
         }

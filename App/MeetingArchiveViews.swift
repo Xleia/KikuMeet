@@ -46,7 +46,7 @@ struct SaveMeetingView: View {
                         LabeledContent("已有中文译文", value: "\(translationCount) 条")
                     }
                     Section("仅保存这一次") {
-                        Text("仅在获得保存许可后操作。标题、开始时间、字幕时间和上述内容会加密保存在这台 iPhone，供离线回看和搜索。不会保存录音、临时字幕、会前资料或 AI 对话。")
+                        Text("仅在获得保存许可后操作。标题、开始时间、字幕时间、当前确认的日语和有效译文会加密保存在这台 iPhone，供离线回看和搜索。不会保存修改前的副本、录音、临时字幕、会前资料或 AI 对话。")
                         Text("不会自动保存后续会议。记录保留至手动删除或卸载应用，不随设备备份迁移。请先检查译文，保存后不会自动更新。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }

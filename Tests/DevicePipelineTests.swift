@@ -7,6 +7,19 @@ import XCTest
 
 // Uses synthetic PCM and injected resource results only. No microphone or downloads.
 final class DevicePipelineTests: XCTestCase {
+    func testGracefulDrainNeverReopensTapOrRevivesAbortedInput() {
+        let gate = CaptureGate()
+        XCTAssertTrue(gate.beginDrain())
+        XCTAssertFalse(gate.isOpen())
+        XCTAssertTrue(gate.canConsume())
+        XCTAssertTrue(gate.close())
+        XCTAssertFalse(gate.beginDrain())
+        XCTAssertFalse(gate.canConsume())
+        let interrupted = CaptureGate()
+        interrupted.close()
+        XCTAssertFalse(interrupted.beginDrain())
+        XCTAssertFalse(interrupted.canConsume())
+    }
     func testFastCaptionsAreDefaultAndBothModesStreamPreviews() async {
         let fast = await MainActor.run { MeetingModel().fastCaptions }
         XCTAssertTrue(fast)

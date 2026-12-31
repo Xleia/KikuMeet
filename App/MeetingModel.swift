@@ -19,6 +19,7 @@ import CoreMedia
     @Published var demoIndex = 1
     @Published var useModel = true
     @Published var fastCaptions = true
+    @Published var terminology = false
     @Published var quickChinese = false
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var meetingStartedAt: Date?
@@ -60,7 +61,7 @@ import CoreMedia
     @Published private(set) var checkingResources = false
 
     private let capture = AudioCapture()
-    private let translator: any TextTranslationService = AppleTranslation()
+    private let translator: any TextTranslationService
     private var runID: UUID?
     private let uptime: () -> TimeInterval
     private var previousMetrics = AudioMetrics()
@@ -69,6 +70,10 @@ import CoreMedia
     private var startTask: Task<Void, Never>?
     private var resultTask: Task<Void, Never>?
     private var cleanupTask: Task<Void, Never>?
+    private var drainTask: Task<Void, Never>?
+    private var drainTimeout: Task<Void, Never>?
+    private var tailWorker: Task<Void, Never>?
+    private var drainingAt: TimeInterval?
     private var generationTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var translations: [WorkToken: Task<Void, Never>] = [:]
@@ -77,7 +82,9 @@ import CoreMedia
     private var translationPrepID: UUID?
 
     init(transcript: Transcript = Transcript(), uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         defaults: UserDefaults = .standard, services: ExpressionServices = ExpressionServices()) {
+         defaults: UserDefaults = .standard, services: ExpressionServices = ExpressionServices(),
+         translator: any TextTranslationService = AppleTranslation()) {
+        self.translator = translator
         let assistant = MeetingAssistant(services: services, defaults: defaults)
         self.assistant = assistant
         writer = ExpressionModel(services: services, defaults: defaults) { [weak assistant] in
@@ -125,9 +132,9 @@ import CoreMedia
         clear(); mode = newMode; authorized = false; errorMessage = nil
     }
     func refreshResources(downloadSpeech: Bool = false) {
-        let fast = fastCaptions
+        let fast = fastCaptions, terminology = self.terminology
         refreshResources(downloadSpeech: downloadSpeech, checkSpeech: {
-            let module = try await SpeechResources.module(fast: fast)
+            let module = try await SpeechResources.module(fast: fast, terminology: terminology)
             try Task.checkCancellation()
             let status = await AssetInventory.status(forModules: [module])
             try Task.checkCancellation()
@@ -325,10 +332,10 @@ import CoreMedia
 
     private func openCapture(_ id: UUID, _ chosenMode: Mode, _ chosenKind: InputKind, _ fast: Bool, _ required: InputIdentity?) async throws -> AudioSnapshot {
         var format: AVAudioFormat?
-        var module: SpeechTranscriber?
+        var module: (any SpeechModule)?
         // Do not download implicitly while capturing. Resource preparation is explicit.
         if chosenMode == .live {
-            let speech = try await SpeechResources.module(fast: fast)
+            let speech = try await SpeechResources.module(fast: fast, terminology: terminology)
             guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
             let status = await AssetInventory.status(forModules: [speech])
             guard self.runID == id else { throw CancellationError() }
@@ -350,22 +357,31 @@ import CoreMedia
         try Task.checkCancellation()
         if let module, let format {
             let localAnalyzer = SpeechAnalyzer(modules: [module]); self.analyzer = localAnalyzer
+            if module is DictationTranscriber {
+                let context = AnalysisContext()
+                let custom = ITGlossary.decode(UserDefaults.standard.data(forKey: "v022.customGlossary") ?? Data())
+                context.contextualStrings[.general] = CaptionSuggestions.hints(custom: custom)
+                try await localAnalyzer.setContext(context)
+                guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
+            }
             let (stream, input) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(64))
             self.inputs = input
             try await localAnalyzer.prepareToAnalyze(in: format)
             guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
             self.resultTask = Task { [weak self] in
                 do {
-                    for try await result in module.results {
-                        guard !Task.isCancelled, let self, self.runID == id else { return }
-                        guard self.capture.isAccepting else { continue }
-                        let start = CMTimeGetSeconds(result.range.start)
-                        let end = CMTimeGetSeconds(CMTimeRangeGetEnd(result.range))
-                        guard start.isFinite, end.isFinite, start >= 0, end > start, end < 86400 * 7 else { continue }
-                        let event = RecognitionEvent(session: id, span: .init(start: Int64((start*1_000_000).rounded()), end: Int64((end*1_000_000).rounded())), text: String(result.text.characters), final: result.isFinal)
-                        self.receive(event)
+                    if let speech = module as? SpeechTranscriber {
+                        for try await result in speech.results {
+                            guard !Task.isCancelled, let self, self.runID == id else { return }
+                            self.receive(id, result.range, result.text, result.isFinal)
+                        }
+                    } else if let dictation = module as? DictationTranscriber {
+                        for try await result in dictation.results {
+                            guard !Task.isCancelled, let self, self.runID == id else { return }
+                            self.receive(id, result.range, result.text, result.isFinal)
+                        }
                     }
-                    if let self, self.runID == id, !Task.isCancelled { self.interrupt(reason: "识别结果流提前结束。") }
+                    if let self, self.runID == id, self.drainingAt == nil, !Task.isCancelled { self.interrupt(reason: "识别结果流提前结束。") }
                 } catch {
                     if let self, self.runID == id, !Task.isCancelled { self.interrupt(reason: "识别失败：\(error.localizedDescription)") }
                 }
@@ -382,9 +398,15 @@ import CoreMedia
             self.interrupt(reason: reason)
         })
     }
-    private func receive(_ event: RecognitionEvent) {
-        guard runID == event.session, phase == .running, capture.isAccepting else { return }
-        let callbackTime = elapsed
+    private func receive(_ id: UUID, _ range: CMTimeRange, _ text: AttributedString, _ final: Bool) {
+        let start = CMTimeGetSeconds(range.start), end = CMTimeGetSeconds(CMTimeRangeGetEnd(range))
+        guard start.isFinite, end.isFinite, start >= 0, end > start, end < 86400 * 7 else { return }
+        let span = AudioSpan(start: Int64((start * 1_000_000).rounded()), end: Int64((end * 1_000_000).rounded()))
+        receive(RecognitionEvent(session: id, span: span, text: String(text.characters), final: final))
+    }
+    func receive(_ event: RecognitionEvent) {
+        guard runID == event.session, (phase == .running && capture.isAccepting) || drainingAt != nil else { return }
+        let callbackTime = drainingAt.map { timeline.elapsed(at: $0) + uptime() - $0 } ?? elapsed
         // Provisional translation has its own revision token and never writes a final row.
         objectWillChange.send()
         let change = transcript.ingest(event, elapsed: callbackTime)
@@ -393,10 +415,11 @@ import CoreMedia
                 replyPin.reconcile(transcript)
                 cancelRetiredTranslations()
             }
-            assistant.received(transcript, allowAutomatic: !inBackground)
+            assistant.received(transcript, allowAutomatic: !inBackground && drainingAt == nil)
             translate(token)
             if change.latestChanged, let latest = transcript.segments.last {
-                updateReplies(latest)
+                if drainingAt == nil { updateReplies(latest) }
+                else { replies = ReplyPolicy.fallback(for: latest.japanese); replySource = "固定句库" }
             }
         }
         syncPreview()
@@ -427,11 +450,11 @@ import CoreMedia
             guard let self else { return }
             defer { self.previewTask = nil; self.schedulePreviewIfIdle() }
             do {
-                try await Task.sleep(nanoseconds: 350_000_000)
+                try await Task.sleep(for: .milliseconds(CaptionLanguageRules.previewDelayMS(token.japanese)))
                 guard !Task.isCancelled, self.phase == .running, self.capture.isAccepting,
                       self.runID == token.session, self.translationWork.isEmpty,
                       self.previewTranslation.begin(token) else { return }
-                let output = try await self.translator.translate(token.japanese)
+                let output = try await self.translator.translate(CaptionLanguageRules.translationInput(token.japanese))
                 guard !Task.isCancelled, self.phase == .running, self.capture.isAccepting,
                       self.runID == token.session else { return }
                 self.previewTranslation.complete(token, chinese: output)
@@ -457,12 +480,12 @@ import CoreMedia
     }
     private func drainFinalTranslations() {
         defer { publishQueueCounts() }
-        guard phase != .preparing, phase != .stopping else { return }
+        guard phase != .preparing else { return }
         while let token = translationWork.next() {
             guard let row = transcript.row(for: token) else {
                 translationWork.finish(token); enqueuedAt.removeValue(forKey: token); continue
             }
-            let text = row.japanese
+            let text = CaptionLanguageRules.translationInput(row.japanese)
             let queuedAt = enqueuedAt.removeValue(forKey: token) ?? ProcessInfo.processInfo.systemUptime
             translations[token] = Task { [weak self] in
                 guard let self else { return }
@@ -502,6 +525,29 @@ import CoreMedia
         if phase == .idle { transcript.resumeTextWork() }
         if let token = transcript.retry(row.id) { translate(token) }
     }
+
+    var canCorrect: Bool {
+        mode == .live && !inBackground && !preparingTranslation && !checkingResources
+            && (phase == .running || phase == .paused || phase == .idle)
+    }
+    func correct(_ row: Segment, to text: String) -> Bool {
+        guard canCorrect, let current = transcript.row(id: row.id),
+              current.revision == row.revision, current.recognitionConflict == row.recognitionConflict else { return false }
+        objectWillChange.send()
+        if phase == .idle { transcript.resumeTextWork() }
+        guard let token = transcript.correct(row, to: text) else { return false }
+        cancelRetiredTranslations()
+        replyPin.reconcile(transcript)
+        generationTask?.cancel()
+        assistant.invalidateAnswer()
+        assistant.received(transcript, allowAutomatic: false)
+        if let last = transcript.segments.last {
+            replies = ReplyPolicy.fallback(for: last.japanese)
+            replySource = "固定句库"
+        }
+        translate(token)
+        return true
+    }
     private func updateReplies(_ row: Segment) {
         generationTask?.cancel(); generationTask = nil; generationError = nil; generationMS = nil
         replies = ReplyPolicy.fallback(for: row.japanese); replySource = "固定句库"
@@ -535,8 +581,64 @@ import CoreMedia
         for task in translations.values { task.cancel() }
         generationTask?.cancel(); generationTask = nil
     }
+    // Stop the tap synchronously. Keep only this run's result consumer alive until
+    // both the analyzer and the results sequence have completed, or time out.
+    private func drainInput(pausing: Bool) -> Bool {
+        guard phase == .running, mode == .live, let id = runID,
+              let analyzer, let results = resultTask, let input = inputs,
+              let worker = capture.stop(drain: true) else { return false }
+        tailWorker = worker
+        startDrain(id, pausing: pausing) {
+            await worker.value
+            try Task.checkCancellation()
+            input.finish()
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            await results.value
+        }
+        return true
+    }
+
+    func startDrain(_ id: UUID, pausing: Bool, timeout: Duration = .seconds(4),
+                    finish: @escaping @MainActor () async throws -> Void) {
+        guard runID == id, phase == .running else { return }
+        drainingAt = uptime()
+        authorized = false
+        phase = pausing ? .pausing : .stopping
+        cancelPreview()
+        generationTask?.cancel()
+        drainTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: timeout) } catch { return }
+            self?.finishDrain(id, warning: "收尾超时，末句可能未定稿。")
+        }
+        drainTask = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                try await finish()
+                self?.finishDrain(id, warning: nil)
+            } catch {
+                self?.finishDrain(id, warning: "识别未能完成收尾，请核对末句。")
+            }
+        }
+    }
+
+    private func finishDrain(_ id: UUID, warning: String?) {
+        guard runID == id, let end = drainingAt else { return }
+        let pausing = phase == .pausing
+        errorMessage = warning ?? (transcript.provisional.isEmpty ? nil : "末句未定稿，未写入正式字幕。")
+        if pausing {
+            timeline.pause(at: end, reason: errorMessage, transcript: transcript)
+        }
+        transcript.pauseRecognition()
+        if let old = analyzer, warning != nil { Task { await old.cancelAndFinishNow() } }
+        analyzer = nil
+        releaseInput(keepingMeeting: pausing)
+        // Outstanding on-device translations can finish without reopening recognition.
+        drainFinalTranslations()
+    }
+
     func pause(reason: String? = nil) {
         guard phase == .running, mode == .live else { return }
+        if reason == nil && drainInput(pausing: true) { return }
         timeline.pause(at: uptime(), reason: reason, transcript: transcript, preview: previewTranslation)
         errorMessage = reason
         transcript.pauseRecognition()
@@ -552,6 +654,7 @@ import CoreMedia
     }
 
     func interrupt(reason: String) {
+        if drainingAt != nil, let id = runID { finishDrain(id, warning: reason); return }
         switch phase {
         case .running where mode == .live: pause(reason: reason)
         case .resuming:
@@ -568,14 +671,26 @@ import CoreMedia
         backgroundCapture = false
         cancelResourceCheck()
         cancelTranslationPreparation()
-        releaseInput(keepingMeeting: false)
         writer.suspend()
         assistant.stopped()
+        if reason == nil {
+            if drainingAt != nil { phase = .stopping; return }
+            if drainInput(pausing: false) { return }
+            if phase == .paused && !translationWork.isEmpty {
+                releaseInput(keepingMeeting: false)
+                return
+            }
+        }
+        releaseInput(keepingMeeting: false)
         stopTextWork()
     }
 
     private func releaseInput(keepingMeeting: Bool) {
         runID = nil
+        drainingAt = nil
+        drainTimeout?.cancel(); drainTimeout = nil
+        drainTask?.cancel(); drainTask = nil
+        tailWorker?.cancel(); tailWorker = nil
         capture.stop()
         authorized = false
         startTask?.cancel(); startTask = nil; resultTask?.cancel(); resultTask = nil
@@ -595,7 +710,8 @@ import CoreMedia
     }
 
     func clear() {
-        stop()
+        stop(reason: "清空本场")
+        errorMessage = nil
         assistant.clear()
         resetMeeting()
     }

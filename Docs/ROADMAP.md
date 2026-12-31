@@ -39,6 +39,7 @@
 | v0.4.1 (16) | [88ef9c8](https://github.com/Xleia/KikuMeet/commit/88ef9c8e72edb4538841515f34fef016d86fd0d5) 已提交，[第 25 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52759195186) 通过，真机部分通过 | 日期、删除、旋转通过。本机模型受限，发现故障漏摘、听写和负责人问题 |
 | v0.4.1 (17) | [0483506](https://github.com/Xleia/KikuMeet/commit/0483506998838b001872b2b18be29f9ab82bb315) 已提交，[第 26 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52767148867) 通过，已装机 | 横竖屏短会验证摘要、待办、姓名、期限与规则对照。组合语音漏识别另行跟踪，长测未执行。图标终态正确，切换动画转入 v0.4.2 |
 | v0.4.2 (18) | [707d826](https://github.com/Xleia/KikuMeet/commit/707d8269061bdf871b50b5dfdfae58efd192119d) 已提交，[第 27 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52782864110) 通过，未安装，待真机验收 | [M06 单场导出和缩放图标动画](V042_DEVELOPMENT.md)，不含多项目 |
+| v0.4.3 (19) | 开发版，真机待验收 | [实时字幕质量、单句纠错与即时图标](V043_DEVELOPMENT.md) |
 
 `main` 保持 v0.2.1。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 
@@ -60,6 +61,7 @@
 | v0.4.0 | 会议管理 | M01–M03 本机手动保存、查询、删除及新版箭头 | 默认不保存，隐私、删除和可靠性测试通过 |
 | v0.4.1 | 会议整理 | M04–M05 摘要和待办事项 | 确认处理权限，核对原文与待确认信息 |
 | v0.4.2 | 会议导出 | M06 TXT / Markdown 导出及分栏图标切换 | 主动选择并预览，不自动保存或发送 |
+| v0.4.3 | 实时字幕质量 | S01、S03–S06 及单句纠错 | 术语听写可选，保留原文，改字不自动调用 AI |
 | v1.0.0 | 正式稳定版 | 性能、可访问性、完整手册、发布和回归流程 | 连续真实设备验收、稳定发布与回退方案 |
 
 后续版本号是计划，不绑定日期。

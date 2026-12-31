@@ -108,6 +108,59 @@ final class MeetingLifecycleTests: XCTestCase {
     }
 
     #if !SWIFT_PACKAGE
+    private struct TestTranslation: TextTranslationService {
+        func translate(_ text: String) async throws -> String { "译 " + text }
+    }
+    @MainActor private func settle(_ model: MeetingModel) async {
+        for _ in 0..<200 {
+            if model.phase != .pausing && model.phase != .stopping && model.pendingCount + model.inFlightCount == 0 { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("未能完成收尾或重译")
+    }
+    @MainActor func testDrainKeepsFinalAndCorrectionStaysTextOnly() async throws {
+        let model = MeetingModel(translator: TestTranslation())
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        let id = model.meetingID
+        model.startDrain(id, pausing: true) {
+            model.receive(self.event(id, "5時までに", final: false))
+            model.receive(self.event(id, "5時までに共有してください。"))
+        }
+        model.stop()
+        await settle(model)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertFalse(model.authorized)
+        let row = try XCTUnwrap(model.transcript.segments.first)
+        XCTAssertEqual(row.translation, .translated("译 5時までに共有してください。"))
+        XCTAssertTrue(model.correct(row, to: "6時までに共有してください。"))
+        await settle(model)
+        XCTAssertEqual(model.transcript.segments.first?.translation, .translated("译 6時までに共有してください。"))
+        XCTAssertFalse(model.correct(row, to: "古い草稿"))
+        XCTAssertFalse(model.assistant.live)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertFalse(model.authorized)
+        XCTAssertTrue(model.canSaveMeeting)
+    }
+
+    @MainActor func testDrainTimeoutRejectsLateFinalAndKeepsPause() async {
+        let model = MeetingModel(translator: TestTranslation())
+        model.authorized = true
+        await model.start(using: { _ in AudioSnapshot() })?.value
+        let id = model.meetingID
+        model.startDrain(id, pausing: true, timeout: .milliseconds(15)) {
+            try await Task.sleep(for: .seconds(2))
+        }
+        await settle(model)
+        model.receive(event(id, "迟到"))
+        XCTAssertTrue(model.transcript.segments.isEmpty)
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertEqual(model.timeline.pauseCount, 1)
+        XCTAssertNotNil(model.errorMessage)
+        model.stop()
+        XCTAssertEqual(model.phase, .idle)
+    }
+
     @MainActor func testPausedMeetingKeepsIdentityClockDraftAndPermissions() async {
         var now = 7.0
         let model = MeetingModel(uptime: { now })

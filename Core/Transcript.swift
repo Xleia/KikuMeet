@@ -44,6 +44,11 @@ struct Segment: Identifiable, Equatable, Sendable {
     var revision: Int
     var translationAttempt: Int = 0
     var translation: TranslationState = .pending
+    // Session-only. SavedMeeting exports the effective Japanese and its matching translation.
+    var originalJapanese: String?
+    var recognitionConflict: String?
+    var userConfirmed = false
+    var recognitionRun: UUID?
 }
 
 /// Timing of accepted text changes, using seconds since capture started.
@@ -119,6 +124,51 @@ struct Transcript: Sendable {
     }
     /// Explicit text-only retry after a stop. Never enables audio capture.
     mutating func resumeTextWork() { if session == nil { session = UUID() } }
+
+    mutating func correct(_ target: Segment, to draft: String) -> WorkToken? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard session != nil, let index = indexByID[target.id],
+              segments[index].revision == target.revision,
+              segments[index].recognitionConflict == target.recognitionConflict,
+              !text.isEmpty, text != segments[index].japanese else { return nil }
+        let original = target.originalJapanese ?? target.japanese
+        segments[index].originalJapanese = text == original ? nil : original
+        segments[index].userConfirmed = true
+        segments[index].recognitionConflict = nil
+        segments[index].japanese = text
+        segments[index].revision += 1
+        segments[index].translationAttempt = 0
+        segments[index].translation = .pending
+        return token(for: segments[index])
+    }
+
+    // Presentation only. No duplicated text in saved lines or task extraction.
+    private var precedingRows: [Segment] {
+        guard var next = segments.last, let run = next.recognitionRun else { return [] }
+        var rows = [Segment]()
+        var count = 0
+        for previous in segments.dropLast().suffix(2).reversed() {
+            guard previous.recognitionRun == run, next.span.start - previous.span.end <= 750_000,
+                  CaptionLanguageRules.continues(previous.japanese, with: next.japanese),
+                  previous.japanese.count + count <= 64 else { break }
+            rows.insert(previous, at: 0)
+            count += previous.japanese.count
+            next = previous
+        }
+        return rows
+    }
+    var leadingContext: String? {
+        let rows = precedingRows
+        return rows.isEmpty ? nil : rows.map(\.japanese).joined()
+    }
+    var leadingChinese: String? {
+        var parts = [String]()
+        for row in precedingRows {
+            guard case .translated(let value) = row.translation else { return nil }
+            parts.append(value)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
     mutating func clear() {
         self = Transcript()
     }
@@ -168,6 +218,29 @@ struct Transcript: Sendable {
             provisional = ""; provisionalSpan = nil
         }
         guard !text.isEmpty else { return (.empty, nil) }
+        // Sliding windows may replay a complete clause and extend its time range.
+        // Keep its translation and submit only the clearly delimited new tail.
+        if overlapping.count == 1, let index = overlapping.first {
+            let old = segments[index]
+            let prefix = old.originalJapanese ?? old.japanese
+            if event.span.end > old.span.end, event.span.start >= old.span.start,
+               (old.userConfirmed || event.span.start > old.span.start),
+               prefix.count >= 2, text.hasPrefix(prefix), text.count > prefix.count,
+               ["。", "！", "？", "、", "までに"].contains(where: { prefix.hasSuffix($0) }) {
+                let tail = RecognitionEvent(session: event.session,
+                    span: AudioSpan(start: old.span.end, end: event.span.end),
+                    text: String(text.dropFirst(prefix.count)), final: true)
+                return apply(tail)
+            }
+        }
+        if let index = overlapping.first(where: { segments[$0].userConfirmed }) {
+            let row = segments[index]
+            if overlapping.count == 1, event.span == row.span,
+               text == row.originalJapanese || text == row.japanese { return (.replay, nil) }
+            // Never apply a recognizer's multi-row replacement to an edited time range.
+            segments[index].recognitionConflict = text
+            return (.ambiguous, nil)
+        }
         if overlapping.count == 1, let index = overlapping.first {
             let old = segments[index]
             // Final results are normally disjoint. A replay/revision of one range is one row.
@@ -192,7 +265,7 @@ struct Transcript: Sendable {
             guard overlapping.allSatisfy({ event.span.start <= segments[$0].span.start && event.span.end >= segments[$0].span.end }) else { return (.ambiguous, nil) }
             for index in overlapping { indexByID.removeValue(forKey: segments[index].id) }
         }
-        let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0)
+        let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0, recognitionRun: event.session)
         // The normal append updates only one index. A late insertion or a
         // replacement shifts the suffix, so rebuild only that part.
         segments.replaceSubrange(overlapping, with: CollectionOfOne(row))

@@ -110,6 +110,7 @@ struct MeetingView: View {
     @AppStorage("v030.history") private var historySize = 0
     @State private var page: Page = .home
     @State private var tool: Tool?
+    @State private var correction: Segment?
     @State private var confirmStart = false
     @State private var confirmClear = false
     @State private var loaded = false
@@ -117,6 +118,7 @@ struct MeetingView: View {
     @State private var follow = HistoryFollowState()
     @AppStorage("v021.input") private var savedInput = InputKind.microphone.rawValue
     @AppStorage("v021.jpFast") private var jpFast = true
+    @AppStorage("v043.terminology") private var terminology = false
     @AppStorage("v021.zhFast") private var zhFast = false
     @AppStorage("v021.replies") private var showReplies = true
     @AppStorage("v021.terms") private var showTerms = true
@@ -161,6 +163,11 @@ struct MeetingView: View {
                 loaded = true
                 if let kind = InputKind(rawValue: savedInput) { model.selectInput(kind) }
                 model.fastCaptions = jpFast; model.quickChinese = zhFast
+                model.terminology = terminology
+                model.refreshResources()
+            }
+            .onChange(of: terminology) { _, enabled in
+                model.terminology = enabled
                 model.refreshResources()
             }
             .onChange(of: model.phase) { _, phase in
@@ -176,7 +183,7 @@ struct MeetingView: View {
                 if phase == .background {
                     reading = false; softKeyboard = false
                     UIApplication.shared.isIdleTimerDisabled = false
-                    model.background(); tool = nil; confirmStart = false; confirmClear = false
+                    model.background(); tool = nil; correction = nil; confirmStart = false; confirmClear = false
                 }
             }
     }
@@ -217,6 +224,7 @@ struct MeetingView: View {
             .onChange(of: model.visibleReply?.rowID) { _, _ in tone = .confirm }
             .onChange(of: model.visibleReply?.question) { _, _ in tone = .confirm }
             .sheet(item: $tool) { item in toolView(item).preferredColorScheme(scheme).tint(accent) }
+            .sheet(item: $correction) { row in CaptionEditor(model: model, row: row).preferredColorScheme(scheme).tint(accent) }
             .alert("开始新会议", isPresented: $confirmStart) {
                 Button("取消", role: .cancel) {}
                 Button(hasHistory || writer.hasWork ? "确认并开始新会议" : "确认并开始") { model.authorized = true; startNow() }
@@ -373,6 +381,14 @@ struct MeetingView: View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(isOn: $jpFast) {
                 VStack(alignment: .leading) { Text("快速日语字幕"); Text("边听边出字，可能修正").font(.caption).foregroundStyle(.secondary) }
+            }.disabled(terminology)
+            Divider()
+            Toggle(isOn: $terminology) {
+                VStack(alignment: .leading) {
+                    Text("IT 术语增强（实验）")
+                    Text("改用本机日语听写和术语提示。需准备对应资源，关闭后恢复原识别方式。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Divider()
             Toggle(isOn: $zhFast) {
@@ -529,7 +545,7 @@ struct MeetingView: View {
             Color.clear
                 .overlay(alignment: .topLeading) {
                     HistoryFeed(model: model, jpSize: historySize, zhSize: historySize,
-                                language: captionLanguage, compact: true, follow: $follow)
+                                language: captionLanguage, compact: true, follow: $follow, correction: $correction)
                         .frame(width: side ? max(0, historyPane - 2 * inset) : geo.size.width, height: historyHeight)
                         .opacity(currentOnly ? 0 : 1)
                         .allowsHitTesting(!currentOnly)
@@ -595,14 +611,20 @@ struct MeetingView: View {
                         Text(model.phase == .running ? "当前字幕" : "最新定稿字幕")
                             .font(.subheadline.bold()).foregroundStyle(accent)
                         Spacer()
-                        Text("已定稿").font(.caption2).foregroundStyle(.secondary)
+                        Text(latest.correctionLabel).font(.caption2).foregroundStyle(.secondary)
                     }
                     if captionLanguage.showsJapanese {
+                        if let prefix = model.transcript.leadingContext {
+                            Text("接上句 · " + prefix).font(.footnote).foregroundStyle(.secondary)
+                        }
                         SizedCaption(text: latest.japanese, level: jpSize, weight: .semibold)
                     }
                     if captionLanguage.showsChinese {
                         if captionLanguage.showsJapanese && !compact { Divider() }
                         if !compact { Text("中文翻译").font(.caption.bold()).foregroundStyle(.secondary) }
+                        if let prefix = model.transcript.leadingChinese {
+                            Text("接上句 · " + prefix).font(.footnote).foregroundStyle(.secondary)
+                        }
                         SizedCaption(text: chinese(latest), level: zhSize, weight: .medium)
                             .foregroundStyle(accent)
                         if case .failed(let error) = latest.translation {
@@ -611,6 +633,7 @@ struct MeetingView: View {
                         }
                     }
                 }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .editableCaption(latest, selection: $correction, enabled: model.canCorrect)
             } else if model.transcript.provisional.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(emptyCaption).font(.title3)
@@ -843,6 +866,7 @@ private struct HistoryFeed: View {
     let language: CaptionLanguage
     var compact = false
     @Binding var follow: HistoryFollowState
+    @Binding var correction: Segment?
     @State private var position = ScrollPosition(idType: UUID.self)
     @State private var userMoving = false
     @AppStorage("v030.timestamps") private var showTime = true
@@ -884,6 +908,9 @@ private struct HistoryFeed: View {
                     markers(after: nil)
                     ForEach(items) { row in
                         VStack(alignment: .leading, spacing: compact ? 2 : 5) {
+                            if row.userConfirmed {
+                                Text(row.correctionLabel).font(.caption2).foregroundStyle(.secondary)
+                            }
                             if showTime { Text(clockText(Double(row.span.start)/1_000_000)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
                             if language.showsJapanese {
                                 SizedCaption(text: row.japanese, level: jpSize, weight: .medium)
@@ -897,6 +924,7 @@ private struct HistoryFeed: View {
                         }.padding(compact ? 7 : 10).frame(maxWidth: .infinity, alignment: .leading)
                             .background(row.id == model.transcript.segments.last?.id ? accent.opacity(0.09) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 7))
+                            .editableCaption(row, selection: $correction, enabled: model.canCorrect)
                             .id(row.id)
                         markers(after: row.id)
                         Divider()
@@ -950,6 +978,7 @@ private struct HistoryFeed: View {
     }
 }
 private struct HistorySheet: View {
+    @State private var correction: Segment?
     @State private var showSave = false
     @State private var showExport = false
     @ObservedObject var model: MeetingModel
@@ -960,7 +989,8 @@ private struct HistorySheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            HistoryFeed(model: model, jpSize: jpSize, zhSize: zhSize, language: language, follow: $follow).padding(8)
+            HistoryFeed(model: model, jpSize: jpSize, zhSize: zhSize, language: language, follow: $follow, correction: $correction).padding(8)
+                .sheet(item: $correction) { row in CaptionEditor(model: model, row: row) }
                 .navigationTitle("本场全部历史").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { MeetingControls(model: model) }
