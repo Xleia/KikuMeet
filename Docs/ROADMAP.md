@@ -41,7 +41,7 @@
 | v0.4.2 (18) | [707d826](https://github.com/Xleia/KikuMeet/commit/707d8269061bdf871b50b5dfdfae58efd192119d) 已提交，[第 27 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52782864110) 通过，未安装，待真机验收 | [M06 单场导出和缩放图标动画](V042_DEVELOPMENT.md)，不含多项目 |
 | v0.4.3 (19) | [ec92c41](https://github.com/Xleia/KikuMeet/commit/ec92c41ae4160aac7e3363532c238071aa0c5af1) 已提交，[第 28 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52915597748) 通过。已覆盖安装，真机验收未通过 | 长按被系统菜单拦截，增强模式漏词，存在误译 |
 | v0.4.3 (20) | [df8e84b](https://github.com/Xleia/KikuMeet/commit/df8e84b03bafc89067cd1e98d1a3c725b6704641) 已提交，[第 29 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52927190847) 通过。已覆盖安装，真机验收未通过 | 碎句、候选歧义、重译失败和转屏草稿丢失 |
-| v0.4.3 (21) | 待 full 构建，未安装 | [定稿组句、术语候选、本机重译和编辑草稿](V043_DEVELOPMENT.md) |
+| v0.4.3 (21) | [e1b5375](https://github.com/Xleia/KikuMeet/commit/e1b5375c098702b9a5ae6e55655423243d7dacfc) 已提交，[第 32 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52936894144) 通过。未安装，待真机验收 | [定稿组句、术语候选、本机重译和编辑草稿](V043_DEVELOPMENT.md) |
 
 `main` 保持 v0.2.1。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 

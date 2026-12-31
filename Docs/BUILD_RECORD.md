@@ -1,5 +1,22 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-31 · v0.4.3 (21)
+
+[develop 的 e1b5375](https://github.com/Xleia/KikuMeet/commit/e1b5375c098702b9a5ae6e55655423243d7dacfc) 在 [第 32 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52936894144/job/163893177419) 通过。运行器为 macos-26-intel，Xcode 26.6。
+
+| 范围 | 结果 |
+| --- | --- |
+| Windows 本地 | 工程、共享 Scheme、Python 24 项、补丁格式检查通过。未在本机运行 Swift 或 Xcode |
+| Actions | 工程、打包检查和 Python 24 项通过。SwiftPM 核心 98 项通过，0 失败。新增组句、重放修订、上下文隔离和术语候选测试 |
+| iOS 模拟器 | 156 项通过，0 失败，含共享测试。覆盖合并后的否定句及末句、主界面和历史编辑器重建、翻译错误重试与取消。使用合成事件和注入的错误，未访问真机语言包。日志中只有未依赖 AppIntents 而跳过元数据提取的警告 |
+| iPhoneOS Release | 本机回读[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52936894144/artifacts/18318548510)，核对 full、提交、0.4.3 (21)、com.asakai.practice、最低 iOS 26.0、仅音频后台模式、arm64、CRC 及两级 SHA-256 |
+| 真机 | 按要求未安装、未回归、未合并 main。识别首选和碎句比例、实际离线重译、横竖屏与控制中心返回后的草稿仍待[同机验收](V043_DEVELOPMENT.md) |
+
+[第 30 次](https://github.com/Xleia/KikuMeet/actions/runs/52935339024) 暴露不同采集轮次的时间重叠误判，909624a 限定为同轮比较并补充反例。[第 31 次](https://github.com/Xleia/KikuMeet/actions/runs/52935935552) 的核心测试通过，模拟器测试目标编译时发现 busy 断言未在 MainActor 内执行。e1b5375 修正后重跑完整流程。
+
+- Asakai-unsigned.zip 的 SHA-256 为 `7bea249c2a8c8733181793f113ac26018e45843d303df30fe2671fa0d7dc9a85`。
+- KikuMeet-v0.4.3.ipa 的 SHA-256 为 `9adc05a7573076450ddd08221095b590161c6ed1c46e1677aebe7293b5c996e0`。
+
 ## 2026-12-31 · v0.4.3 (20)
 
 [develop 的 df8e84b](https://github.com/Xleia/KikuMeet/commit/df8e84b03bafc89067cd1e98d1a3c725b6704641) 在 [第 29 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52927190847/job/163861028488) 通过。运行器为 macos-26-intel，Xcode 26.6。
