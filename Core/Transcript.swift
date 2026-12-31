@@ -13,6 +13,7 @@ struct RecognitionEvent: Sendable {
     let span: AudioSpan
     let text: String
     let final: Bool
+    var alternatives: [String] = []
 }
 struct SourceToken: Equatable, Sendable {
     let session: UUID
@@ -49,6 +50,8 @@ struct Segment: Identifiable, Equatable, Sendable {
     var recognitionConflict: String?
     var userConfirmed = false
     var recognitionRun: UUID?
+    // Only the current recognition revision. Never part of SavedMeeting or the translation input.
+    var alternatives: [String] = []
 }
 
 /// Timing of accepted text changes, using seconds since capture started.
@@ -135,6 +138,7 @@ struct Transcript: Sendable {
         segments[index].originalJapanese = text == original ? nil : original
         segments[index].userConfirmed = true
         segments[index].recognitionConflict = nil
+        segments[index].alternatives = []
         segments[index].japanese = text
         segments[index].revision += 1
         segments[index].translationAttempt = 0
@@ -179,7 +183,8 @@ struct Transcript: Sendable {
         guard recognitionID == input.session, input.span.valid,
               input.span.end <= Int64.max - offsetUS else { return .unchanged }
         let span = AudioSpan(start: offsetUS + input.span.start, end: offsetUS + input.span.end)
-        let event = RecognitionEvent(session: input.session, span: span, text: input.text, final: input.final)
+        let event = RecognitionEvent(session: input.session, span: span, text: input.text, final: input.final,
+                                     alternatives: input.alternatives)
         let oldPreview = provisional
         let (decision, token) = apply(event)
         events.record(event, decision: decision, elapsed: elapsed)
@@ -199,6 +204,38 @@ struct Transcript: Sendable {
         return TranscriptChange(translation: token, invalidatesWork: invalidates,
                                 latestChanged: token.segment == segments.last?.id)
     }
+    // Trim only a verbatim, delimited replay. Never stitch an inferred subject or deadline
+    // onto an utterance, and never use a manual correction as the recognizer's prefix.
+    private func freshTail(_ event: RecognitionEvent, text: String, overlap: Range<Int>) -> RecognitionEvent? {
+        guard overlap.count <= 8, let first = overlap.first, let last = overlap.last,
+              event.span.end > segments[last].span.end,
+              event.span.start >= segments[first].span.start else { return nil }
+        let end = segments[last].span.end
+        let prefix = segments[overlap].map { $0.originalJapanese ?? $0.japanese }.joined()
+        let delimited = ["。", "！", "？", "、", "までに"].contains { prefix.hasSuffix($0) }
+        let tail: String
+        if delimited && prefix.count >= 2 && text.hasPrefix(prefix) && text.count > prefix.count {
+            tail = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tail.isEmpty else { return nil }
+        } else {
+            // Adjacent utterances can share a few audio frames. Require a sentence end,
+            // <10% overlap on both sides and no matching text at the seam.
+            let shared = end - event.span.start
+            guard first == last, !segments[first].userConfirmed, shared <= 80_000,
+                  shared < (end - segments[first].span.start) / 10,
+                  shared < (event.span.end - event.span.start) / 10,
+                  let stop = prefix.last, "。！？".contains(stop), !text.isEmpty,
+                  !text.hasPrefix(prefix), !prefix.hasSuffix(text) else { return nil }
+            let stem = prefix.dropLast()
+            guard !stem.isEmpty else { return nil }
+            for n in 1...min(stem.count, text.count) where stem.suffix(n) == text.prefix(n) {
+                return nil
+            }
+            tail = text
+        }
+        return RecognitionEvent(session: event.session, span: AudioSpan(start: end, end: event.span.end),
+                                text: tail, final: event.final)
+    }
     private mutating func apply(_ event: RecognitionEvent) -> (FinalDecision?, WorkToken?) {
         let text = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Rows stay sorted and non-overlapping. Find the first possible overlap
@@ -207,6 +244,9 @@ struct Transcript: Sendable {
         var upper = first
         while upper < segments.count, segments[upper].span.start < event.span.end { upper += 1 }
         let overlapping = first..<upper
+        if !overlapping.isEmpty, let tail = freshTail(event, text: text, overlap: overlapping) {
+            return apply(tail)
+        }
         if !event.final {
             guard overlapping.isEmpty else { return (nil, nil) }
             if let old = provisionalSpan, event.span.precedes(old) { return (nil, nil) }
@@ -218,20 +258,13 @@ struct Transcript: Sendable {
             provisional = ""; provisionalSpan = nil
         }
         guard !text.isEmpty else { return (.empty, nil) }
-        // Sliding windows may replay a complete clause and extend its time range.
-        // Keep its translation and submit only the clearly delimited new tail.
-        if overlapping.count == 1, let index = overlapping.first {
-            let old = segments[index]
-            let prefix = old.originalJapanese ?? old.japanese
-            if event.span.end > old.span.end, event.span.start >= old.span.start,
-               (old.userConfirmed || event.span.start > old.span.start),
-               prefix.count >= 2, text.hasPrefix(prefix), text.count > prefix.count,
-               ["。", "！", "？", "、", "までに"].contains(where: { prefix.hasSuffix($0) }) {
-                let tail = RecognitionEvent(session: event.session,
-                    span: AudioSpan(start: old.span.end, end: event.span.end),
-                    text: String(text.dropFirst(prefix.count)), final: true)
-                return apply(tail)
-            }
+        let alternatives = Array(event.alternatives.lazy.filter {
+            !$0.isEmpty && $0 != text && $0.utf8.count <= 1536
+        }.prefix(4))
+        if overlapping.count > 1, let first = overlapping.first, let last = overlapping.last,
+           event.span.start >= segments[first].span.start, event.span.end == segments[last].span.end,
+           segments[overlapping].map({ $0.originalJapanese ?? $0.japanese }).joined() == text {
+            return (.replay, nil)
         }
         if let index = overlapping.first(where: { segments[$0].userConfirmed }) {
             let row = segments[index]
@@ -255,6 +288,7 @@ struct Transcript: Sendable {
                     (event.span.start <= old.span.start && event.span.end >= old.span.end) else { return (.ambiguous, nil) }
             segments[index].span = event.span
             segments[index].japanese = text
+            segments[index].alternatives = alternatives
             segments[index].revision += 1
             segments[index].translationAttempt = 0
             segments[index].translation = .pending
@@ -265,7 +299,8 @@ struct Transcript: Sendable {
             guard overlapping.allSatisfy({ event.span.start <= segments[$0].span.start && event.span.end >= segments[$0].span.end }) else { return (.ambiguous, nil) }
             for index in overlapping { indexByID.removeValue(forKey: segments[index].id) }
         }
-        let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0, recognitionRun: event.session)
+        let row = Segment(id: UUID(), span: event.span, japanese: text, revision: 0,
+                          recognitionRun: event.session, alternatives: alternatives)
         // The normal append updates only one index. A late insertion or a
         // replacement shifts the suffix, so rebuild only that part.
         segments.replaceSubrange(overlapping, with: CollectionOfOne(row))

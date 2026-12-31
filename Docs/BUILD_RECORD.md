@@ -10,7 +10,7 @@
 | Actions | 工程、打包检查和 24 项 Python 测试通过。SwiftPM 核心 88 项通过，0 失败 |
 | iOS 模拟器 | 142 项通过，0 失败，包含共享测试。原有资源准备测试的并发警告位于 DevicePipelineTests.swift 第 131 行 |
 | iPhoneOS Release | 已下载[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52915597748/artifacts/18309907360)，核对构建模式、提交、版本、构建号、com.asakai.practice、最低 iOS 26.0、仅音频后台模式、arm64、CRC、产物 ZIP 和 IPA 校验值 |
-| 真机 | 未签名、未安装。听写准确率、末句完整性、术语对照、翻译体验及图标切换待[横竖屏验收](V043_DEVELOPMENT.md)。未合并 main |
+| 真机 | iLoader 覆盖安装后[横竖屏验收](V043_DEVELOPMENT.md) 3 组通过、4 组失败、4 组受阻。缩放图标通过，纠错入口、术语和译文待修复。未合并 main |
 
 KikuMeet-v0.4.3.ipa 的 SHA-256 为 `2b57f83750035961a103620e1c40cec9f0d2da4d380bedd6e321d116800f49ec`。
 

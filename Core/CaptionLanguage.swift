@@ -25,6 +25,35 @@ enum CaptionLanguageRules {
         }
         return japanese
     }
+
+    // Polish the device translation only where the Japanese actually says the term.
+    // Do not "repair" a misheard rate, a missing time or a person's name in Chinese.
+    static func naturalChinese(_ output: String, source: String) -> String {
+        var result = output
+        func replace(_ literal: String, _ replacement: String) {
+            result = result.replacingOccurrences(of: literal, with: replacement)
+        }
+        if source.contains("単体テスト") { replace("单体测试", "单元测试") }
+        if source.contains("登録画面") { replace("注册画面", "注册页面") }
+        if source.contains("調査の途中経過") {
+            for phrase in ["调查途中的经过", "调查的途中经过", "调查的中间经过", "调查的中途经过"] {
+                replace(phrase, "调查进展")
+            }
+        }
+        if source.contains("リリース"), !source.contains("解放"), !source.contains("放出"),
+           !["メモリ", "ロック", "リソース", "接続", "資源", "解散", "魚", "釣り"].contains(where: { source.contains($0) }) {
+            for subject in ["系统", "软件", "应用程序", "应用", "版本"] {
+                replace(subject + "的释放", subject + "的发布")
+                replace("释放" + subject, "发布" + subject)
+            }
+            if source.contains("リリースしません") {
+                replace("暂时不释放", "暂不发布")
+                replace("还不释放", "暂不发布")
+                replace("不会释放", "不会发布")
+            }
+        }
+        return result
+    }
 }
 
 struct CaptionSuggestion: Identifiable, Equatable, Sendable {
@@ -36,22 +65,13 @@ struct CaptionSuggestion: Identifiable, Equatable, Sendable {
 }
 
 enum CaptionSuggestions {
-    private static let priority = ["リリース", "単体テスト", "結合テスト", "本番環境", "検証環境",
-        "障害対応", "デプロイ", "要件定義", "進捗", "仕様変更", "コードレビュー", "ロールバック",
-        "不具合", "プルリクエスト", "リリース判定", "リリース手順", "再現手順", "影響範囲"]
     private static func allowed(_ custom: [GlossaryEntry]) -> [GlossaryEntry] {
         let groups = ITGlossary.search("", custom: custom)
         return (groups.custom + groups.builtIns).filter { $0.showInCaptions != false }
     }
 
-    static func hints(custom: [GlossaryEntry]) -> [String] {
-        let entries = allowed(custom)
-        let selected = Set(priority.map(ITGlossary.key))
-        return entries.lazy.filter { $0.term.count <= 16 && ($0.category == nil || selected.contains(ITGlossary.key($0.term))) }
-            .prefix(100).map(\.term)
-    }
-
-    static func find(in text: String, custom: [GlossaryEntry]) -> [CaptionSuggestion] {
+    static func find(in text: String, custom: [GlossaryEntry], alternatives: [String] = []) -> [CaptionSuggestion] {
+        guard !text.isEmpty else { return [] }
         let entries = allowed(custom)
         var hits = [CaptionSuggestion]()
         func offer(_ heard: String, _ entry: GlossaryEntry) {
@@ -66,14 +86,40 @@ enum CaptionSuggestions {
                 start = range.upperBound
             }
         }
-        let financial = ["預金", "金利", "融資", "銀行", "借入", "ローン", "債券", "年率", "％", "%"].contains { text.contains($0) }
-        if !financial, ["システム", "本番", "アプリ", "バージョン", "デプロイ", "ソフトウェア"].contains(where: { text.contains($0) }),
+        let financial = ["預金", "金利", "融資", "銀行", "借入", "ローン", "債券", "年率", "利息", "利回り", "％", "%"].contains { text.contains($0) }
+        let software = ["システム", "本番", "アプリ", "バージョン", "デプロイ", "ソフトウェア"].contains { text.contains($0) }
+        if !financial, software,
            let release = entries.first(where: { $0.term == "リリース" }) {
             offer("利率", release)
+            offer("リ率", release)
             offer("リリス", release)
+        }
+        if text.contains("リリース") || text.contains("デプロイ") || text.contains("利率") || text.contains("リ率"),
+           let system = entries.first(where: { $0.term == "新システム" }) {
+            for word in ["浸水システム", "神水システム", "人生システム"] where !financial {
+                offer(word, system)
+            }
         }
         if text.contains("テスト"), let unit = entries.first(where: { $0.term == "単体テスト" }) {
             offer("団体テスト", unit)
+        }
+        // Use an alternative only if it changes one localized term. Never offer a
+        // whole different hypothesis that also rewrites a name, number or deadline.
+        for alternative in alternatives.prefix(4) where hits.count < 3 && alternative != text {
+            for entry in entries where hits.count < 3 && (2...24).contains(entry.term.count) {
+                guard !(entry.term == "リリース" && (financial || (!software && text.contains("利率")))),
+                      let range = alternative.range(of: entry.term, options: .literal) else { continue }
+                let before = alternative[..<range.lowerBound], after = alternative[range.upperBound...]
+                guard text.hasPrefix(before), text.hasSuffix(after),
+                      text.count > before.count + after.count else { continue }
+                let heard = String(text.dropFirst(before.count).dropLast(after.count))
+                guard (2...24).contains(heard.count), heard != entry.term,
+                      !heard.contains(where: { $0.isNumber || $0.isWhitespace || $0.isPunctuation }),
+                      !entry.term.contains(where: { $0.isNumber }),
+                      !["さん","ません","ない","まで","です","ます"].contains(where: { heard.contains($0) }),
+                      !hits.contains(where: { $0.preview == alternative }) else { continue }
+                hits.append(.init(heard: heard, replacement: entry.term, meaning: entry.meaning, preview: alternative))
+            }
         }
         // Prefer exact aliases and readings to approximate loanword matches.
         for entry in entries where hits.count < 3 {

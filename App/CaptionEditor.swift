@@ -2,16 +2,33 @@ import SwiftUI
 
 extension Segment {
     var correctionLabel: String {
-        if recognitionConflict != nil { return "识别有更新 · 长按核对" }
+        if recognitionConflict != nil { return "识别有更新 · 请核对" }
         return originalJapanese == nil ? "已定稿" : "已修正"
     }
 }
 
 extension View {
-    func editableCaption(_ row: Segment, selection: Binding<Segment?>, enabled: Bool) -> some View {
+    func captionLongPress(_ row: Segment, selection: Binding<Segment?>, enabled: Bool) -> some View {
         contentShape(Rectangle())
             .onLongPressGesture { if enabled { selection.wrappedValue = row } }
             .accessibilityAction(named: Text("修正这条字幕")) { if enabled { selection.wrappedValue = row } }
+    }
+
+    func withCaptionPencil(_ row: Segment, selection: Binding<Segment?>, enabled: Bool) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            self
+            Button { selection.wrappedValue = row } label: {
+                Image(systemName: "pencil")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel("修正这条字幕")
+            .accessibilityValue(clockText(Double(row.span.start) / 1_000_000))
+            .accessibilityIdentifier("caption.edit.\(row.id.uuidString)")
+        }
     }
 }
 
@@ -22,6 +39,7 @@ struct CaptionEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: String
     @State private var choices = [CaptionSuggestion]()
+    @State private var choicesFor: String?
     let row: Segment
 
     init(model: MeetingModel, row: Segment) {
@@ -41,6 +59,7 @@ struct CaptionEditor: View {
             Form {
                 Section("日语原文") {
                     Text(verbatim: row.originalJapanese ?? row.japanese)
+                        .textSelection(.enabled)
                     if let conflict = row.recognitionConflict {
                         Text("听写更新，可能包含相邻句，请核对后只修改本句。").foregroundStyle(.orange)
                         Text(verbatim: conflict)
@@ -49,7 +68,7 @@ struct CaptionEditor: View {
                         Button("恢复原文到草稿") { draft = original }
                     }
                 }
-                if !choices.isEmpty {
+                if choicesFor == draft && !choices.isEmpty && !stale {
                     Section("可能的用词 · 点选预览") {
                         ForEach(choices) { item in
                             Button { draft = item.preview } label: {
@@ -70,7 +89,7 @@ struct CaptionEditor: View {
                     Text("修改后整句")
                 } footer: {
                     if stale {
-                        Text("字幕已更新，请取消后长按最新定稿核对。").foregroundStyle(.orange)
+                        Text("字幕已更新，请取消后点铅笔重新核对。").foregroundStyle(.orange)
                     } else {
                         Text("确认后只重译这一条。已保存的会议和文件不会改变。")
                     }
@@ -96,13 +115,17 @@ struct CaptionEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .task(id: row.id) {
-            let text = row.japanese
+        .task(id: draft) {
+            let text = draft
+            if text != row.japanese {
+                do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            }
+            let alternatives = text == row.japanese ? row.alternatives : []
             let custom = ITGlossary.decode(UserDefaults.standard.data(forKey: "v022.customGlossary") ?? Data())
             let result = await Task.detached(priority: .userInitiated) {
-                CaptionSuggestions.find(in: text, custom: custom)
+                CaptionSuggestions.find(in: text, custom: custom, alternatives: alternatives)
             }.value
-            if !Task.isCancelled { choices = result }
+            if !Task.isCancelled && draft == text { choices = result; choicesFor = text }
         }
     }
 }

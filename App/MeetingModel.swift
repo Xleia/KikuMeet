@@ -332,10 +332,11 @@ import CoreMedia
 
     private func openCapture(_ id: UUID, _ chosenMode: Mode, _ chosenKind: InputKind, _ fast: Bool, _ required: InputIdentity?) async throws -> AudioSnapshot {
         var format: AVAudioFormat?
-        var module: (any SpeechModule)?
+        var module: SpeechTranscriber?
+        let enhanced = terminology
         // Do not download implicitly while capturing. Resource preparation is explicit.
         if chosenMode == .live {
-            let speech = try await SpeechResources.module(fast: fast, terminology: terminology)
+            let speech = try await SpeechResources.module(fast: fast, terminology: enhanced)
             guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
             let status = await AssetInventory.status(forModules: [speech])
             guard self.runID == id else { throw CancellationError() }
@@ -357,29 +358,17 @@ import CoreMedia
         try Task.checkCancellation()
         if let module, let format {
             let localAnalyzer = SpeechAnalyzer(modules: [module]); self.analyzer = localAnalyzer
-            if module is DictationTranscriber {
-                let context = AnalysisContext()
-                let custom = ITGlossary.decode(UserDefaults.standard.data(forKey: "v022.customGlossary") ?? Data())
-                context.contextualStrings[.general] = CaptionSuggestions.hints(custom: custom)
-                try await localAnalyzer.setContext(context)
-                guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
-            }
             let (stream, input) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(64))
             self.inputs = input
             try await localAnalyzer.prepareToAnalyze(in: format)
             guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
             self.resultTask = Task { [weak self] in
                 do {
-                    if let speech = module as? SpeechTranscriber {
-                        for try await result in speech.results {
-                            guard !Task.isCancelled, let self, self.runID == id else { return }
-                            self.receive(id, result.range, result.text, result.isFinal)
-                        }
-                    } else if let dictation = module as? DictationTranscriber {
-                        for try await result in dictation.results {
-                            guard !Task.isCancelled, let self, self.runID == id else { return }
-                            self.receive(id, result.range, result.text, result.isFinal)
-                        }
+                    for try await result in module.results {
+                        guard !Task.isCancelled, let self, self.runID == id else { return }
+                        let candidates = enhanced && result.isFinal
+                            ? result.alternatives.prefix(5).map { String($0.characters) } : []
+                        self.receive(id, result.range, result.text, result.isFinal, alternatives: candidates)
                     }
                     if let self, self.runID == id, self.drainingAt == nil, !Task.isCancelled { self.interrupt(reason: "识别结果流提前结束。") }
                 } catch {
@@ -398,11 +387,13 @@ import CoreMedia
             self.interrupt(reason: reason)
         })
     }
-    private func receive(_ id: UUID, _ range: CMTimeRange, _ text: AttributedString, _ final: Bool) {
+    private func receive(_ id: UUID, _ range: CMTimeRange, _ text: AttributedString, _ final: Bool,
+                         alternatives: [String]) {
         let start = CMTimeGetSeconds(range.start), end = CMTimeGetSeconds(CMTimeRangeGetEnd(range))
         guard start.isFinite, end.isFinite, start >= 0, end > start, end < 86400 * 7 else { return }
         let span = AudioSpan(start: Int64((start * 1_000_000).rounded()), end: Int64((end * 1_000_000).rounded()))
-        receive(RecognitionEvent(session: id, span: span, text: String(text.characters), final: final))
+        receive(RecognitionEvent(session: id, span: span, text: String(text.characters), final: final,
+                                 alternatives: alternatives))
     }
     func receive(_ event: RecognitionEvent) {
         guard runID == event.session, (phase == .running && capture.isAccepting) || drainingAt != nil else { return }
@@ -457,7 +448,7 @@ import CoreMedia
                 let output = try await self.translator.translate(CaptionLanguageRules.translationInput(token.japanese))
                 guard !Task.isCancelled, self.phase == .running, self.capture.isAccepting,
                       self.runID == token.session else { return }
-                self.previewTranslation.complete(token, chinese: output)
+                self.previewTranslation.complete(token, chinese: CaptionLanguageRules.naturalChinese(output, source: token.japanese))
             } catch {
                 // A speculative failure never marks a stable translation as failed.
             }
@@ -499,7 +490,8 @@ import CoreMedia
                 let started = ProcessInfo.processInfo.systemUptime
                 self.translationWait.add(max(0, started - queuedAt) * 1000)
                 do {
-                    let translated = try await self.translator.translate(text)
+                    let output = try await self.translator.translate(text)
+                    let translated = CaptionLanguageRules.naturalChinese(output, source: text)
                     guard !Task.isCancelled,
                           self.completeTranslation(token, .translated(translated)) else { return }
                     let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000

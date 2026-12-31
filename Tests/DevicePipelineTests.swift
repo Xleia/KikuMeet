@@ -25,6 +25,10 @@ final class DevicePipelineTests: XCTestCase {
         XCTAssertTrue(fast)
         XCTAssertEqual(SpeechResources.reportingOptions(fast: fast), [.volatileResults, .fastResults])
         XCTAssertEqual(SpeechResources.reportingOptions(fast: false), [.volatileResults])
+        for speed in [false, true] {
+            XCTAssertEqual(SpeechResources.reportingOptions(fast: speed, terminology: true),
+                           [.volatileResults, .alternativeTranscriptions])
+        }
     }
 
     func testPeakMeterDetectsNearFullScaleInEitherChannel() throws {

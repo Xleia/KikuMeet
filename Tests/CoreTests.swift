@@ -108,13 +108,90 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(CaptionSuggestions.find(in: "預金の利率を確認します", custom: []).isEmpty)
         let off = GlossaryEntry(term: "リリース", reading: "", meaning: "发布", showInCaptions: false)
         XCTAssertTrue(CaptionSuggestions.find(in: text, custom: [off]).isEmpty)
-        XCTAssertFalse(CaptionSuggestions.hints(custom: [off]).contains("リリース"))
+        XCTAssertTrue(CaptionSuggestions.find(in: text, custom: [off], alternatives: [hit.preview]).isEmpty)
         XCTAssertEqual(CaptionSuggestions.find(in: "システムの利率と利率", custom: []).map(\.preview),
                        ["システムのリリースと利率","システムの利率とリリース"])
-        XCTAssertTrue(CaptionSuggestions.hints(custom: []).contains("単体テスト"))
-        XCTAssertLessThanOrEqual(CaptionSuggestions.hints(custom: []).count, 100)
         let item = GlossaryEntry(term: "デプロイ", reading: "デプロイ", meaning: "部署", aliases: "デプロィ")
         XCTAssertEqual(CaptionSuggestions.find(in: "デプロィ", custom: [item]).first?.preview, "デプロイ")
+    }
+
+    func testReleaseHomophonesAndDraftKeepOtherChanges() throws {
+        let original = "浸水システムのリ率について確認します"
+        let first = try XCTUnwrap(CaptionSuggestions.find(in: original, custom: []).first)
+        XCTAssertEqual(first.preview, "浸水システムのリリースについて確認します")
+        let second = try XCTUnwrap(CaptionSuggestions.find(in: first.preview, custom: []).first)
+        XCTAssertEqual(second.preview, "新システムのリリースについて確認します")
+        XCTAssertTrue(CaptionSuggestions.find(in: "銀行システムで預金の利率を確認します", custom: [],
+                                             alternatives: ["銀行システムで預金のリリースを確認します"]).isEmpty)
+    }
+
+    func testOnlyLocalizedGlossaryAlternativeCanBeOffered() {
+        let text = "明日は青空で確認します"
+        let term = GlossaryEntry(term: "青葉環境", reading: "", meaning: "测试环境")
+        let alt = "明日は青葉環境で確認します"
+        let offered = CaptionSuggestions.find(in: text, custom: [term],
+            alternatives: ["今日は青葉環境で確認します", alt, alt])
+        XCTAssertEqual(offered.map(\.preview), [alt])
+        XCTAssertEqual(offered.first?.heard, "青空")
+        XCTAssertTrue(CaptionSuggestions.find(in: "明日は5時で確認します", custom: [term], alternatives: [alt]).isEmpty)
+        XCTAssertTrue(CaptionSuggestions.find(in: "明日は田中さんで確認します", custom: [term], alternatives: [alt]).isEmpty)
+    }
+
+    func testAlternativesStayOutOfFinalTextAndExpireOnRevision() throws {
+        var t = Transcript(); let id = t.begin()
+        var input = event(id, 0, 800, "調査中")
+        input.alternatives = ["", "調査中", "照合中"]
+        let key = try XCTUnwrap(t.accept(input))
+        XCTAssertEqual(t.row(for: key)?.alternatives, ["照合中"])
+        XCTAssertEqual(SavedMeeting.finalLines(t.segments).map(\.japanese), ["調査中"])
+        _ = t.accept(event(id, 0, 800, "確認中"))
+        XCTAssertEqual(t.segments.first?.alternatives, [])
+        _ = t.accept(input)
+        let row = try XCTUnwrap(t.segments.first)
+        XCTAssertNotNil(t.correct(row, to: "照合中"))
+        XCTAssertEqual(t.segments.first?.alternatives, [])
+    }
+
+    func testRollingWindowIncludesOnlyNewTailAcrossEditedRows() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 800, "利率。"))
+        let first = try XCTUnwrap(t.segments.first)
+        let fixed = try XCTUnwrap(t.correct(first, to: "リリース。"))
+        XCTAssertTrue(t.complete(fixed, .translated("发布。")))
+        _ = t.accept(event(id, 800, 1500, "5時までに"))
+        let window = "利率。5時までに共有してください。"
+        _ = t.accept(event(id, 10, 2500, window, false))
+        XCTAssertEqual(t.provisional, "共有してください。")
+        let tail = try XCTUnwrap(t.accept(event(id, 10, 2500, window)))
+        XCTAssertEqual(t.row(for: tail)?.span, AudioSpan(start: 1500, end: 2500))
+        XCTAssertTrue(t.provisional.isEmpty)
+        XCTAssertEqual(t.segments.map(\.japanese), ["リリース。","5時までに","共有してください。"])
+        XCTAssertEqual(t.segments.first?.translation, .translated("发布。"))
+        XCTAssertNil(t.accept(event(id, 10, 2500, window)))
+        XCTAssertEqual(t.segments.count, 3)
+        XCTAssertNil(t.segments.first?.recognitionConflict)
+    }
+
+    func testTinyBoundaryOverlapRequiresCompleteIndependentUtterance() throws {
+        var t = Transcript(); let id = t.begin()
+        _ = t.accept(event(id, 0, 1_000_000, "終わりました。"))
+        XCTAssertNil(t.accept(event(id, 960_000, 2_000_000, "ましたが、")))
+        XCTAssertNil(t.accept(event(id, 800_000, 2_000_000, "別の話です。")))
+        let next = try XCTUnwrap(t.accept(event(id, 960_000, 2_000_000, "影響調査はまだです。")))
+        XCTAssertEqual(t.row(for: next)?.span.start, 1_000_000)
+        XCTAssertEqual(t.segments.count, 2)
+    }
+
+    func testLocalChinesePolishRequiresSourceEvidence() {
+        XCTAssertEqual(CaptionLanguageRules.naturalChinese("新系统的释放和单体测试", source: "新システムのリリースと単体テスト"),
+                       "新系统的发布和单元测试")
+        XCTAssertEqual(CaptionLanguageRules.naturalChinese("今天还不释放。", source: "今日はまだリリースしません。"),
+                       "今天暂不发布。")
+        XCTAssertEqual(CaptionLanguageRules.naturalChinese("请在5点前分享调查途中的经过。", source: "5時までに調査の途中経過を共有してください。"),
+                       "请在5点前分享调查进展。")
+        XCTAssertEqual(CaptionLanguageRules.naturalChinese("系统的利率", source: "システムの利率"), "系统的利率")
+        XCTAssertEqual(CaptionLanguageRules.naturalChinese("不会释放系统内存", source: "システムのメモリをリリースしません"),
+                       "不会释放系统内存")
     }
 
     private func event(_ id: UUID, _ start: Int64, _ end: Int64, _ text: String, _ final: Bool = true) -> RecognitionEvent {

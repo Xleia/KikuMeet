@@ -15,7 +15,7 @@
 
 ## 1. 当前版本
 
-`develop` 当前为 v0.4.3 (19)。手动暂停和结束会处理已采入的句尾。本场长按定稿可选词、手动改字、恢复原文或重译，缩放图标即时切换。IT 术语增强默认关闭，见[使用与验收说明](Docs/V043_DEVELOPMENT.md)。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
+`develop` 当前为 v0.4.3 (20)。手动暂停和结束会处理已采入的句尾。点本场定稿旁的铅笔或长按正文可选词、手动改字、恢复原文或重译，缩放图标即时切换。IT 术语增强默认关闭，见[使用与验收说明](Docs/V043_DEVELOPMENT.md)。版本配置见 [Base.xcconfig](Config/Base.xcconfig)。最低 iOS 26.0，默认 Bundle ID 为 `com.asakai.practice`，工程与 Scheme 继续使用 `Asakai`。
 
 请按[构建记录](Docs/BUILD_RECORD.md)核对产物、提交和验收状态。下文 v0.3.3 的文件名和构建号是旧版示例，测试新版本时以本次构建的校验报告为准。
 

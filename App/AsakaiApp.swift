@@ -57,10 +57,13 @@ private struct SizedCaption: View {
     let text: String
     let level: Int
     var weight: Font.Weight = .regular
+    var selectable = true
     @ScaledMetric(relativeTo: .title2) private var base: CGFloat = 19
     var body: some View {
-        Text(text).font(.system(size: base * [CGFloat(0.84), 1, 1.18, 1.42][max(0,min(3,level))], weight: weight))
-            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        let label = Text(text).font(.system(size: base * [CGFloat(0.84), 1, 1.18, 1.42][max(0,min(3,level))], weight: weight))
+            .fixedSize(horizontal: false, vertical: true)
+        if selectable { label.textSelection(.enabled) }
+        else { label.textSelection(.disabled) }
     }
 }
 private struct SizePicker: View {
@@ -386,7 +389,7 @@ struct MeetingView: View {
             Toggle(isOn: $terminology) {
                 VStack(alignment: .leading) {
                     Text("IT 术语增强（实验）")
-                    Text("改用本机日语听写和术语提示。需准备对应资源，关闭后恢复原识别方式。")
+                    Text("使用本机日语识别，暂停速度优先。点铅笔可查看结合识别备选和词库的建议，不自动改字。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -613,11 +616,13 @@ struct MeetingView: View {
                         Spacer()
                         Text(latest.correctionLabel).font(.caption2).foregroundStyle(.secondary)
                     }
+                    .frame(minHeight: 44)
+                    .withCaptionPencil(latest, selection: $correction, enabled: model.canCorrect)
                     if captionLanguage.showsJapanese {
                         if let prefix = model.transcript.leadingContext {
                             Text("接上句 · " + prefix).font(.footnote).foregroundStyle(.secondary)
                         }
-                        SizedCaption(text: latest.japanese, level: jpSize, weight: .semibold)
+                        SizedCaption(text: latest.japanese, level: jpSize, weight: .semibold, selectable: false)
                     }
                     if captionLanguage.showsChinese {
                         if captionLanguage.showsJapanese && !compact { Divider() }
@@ -625,15 +630,15 @@ struct MeetingView: View {
                         if let prefix = model.transcript.leadingChinese {
                             Text("接上句 · " + prefix).font(.footnote).foregroundStyle(.secondary)
                         }
-                        SizedCaption(text: chinese(latest), level: zhSize, weight: .medium)
+                        SizedCaption(text: chinese(latest), level: zhSize, weight: .medium, selectable: false)
                             .foregroundStyle(accent)
                         if case .failed(let error) = latest.translation {
                             Text(error).font(.caption).foregroundStyle(.orange)
                             Button { model.retry(latest) } label: { Text("重试翻译").font(.subheadline).frame(minHeight: 44) }
                         }
                     }
-                }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .editableCaption(latest, selection: $correction, enabled: model.canCorrect)
+                }.padding(.horizontal, 10).padding(.bottom, 10).frame(maxWidth: .infinity, alignment: .leading)
+                    .captionLongPress(latest, selection: $correction, enabled: model.canCorrect)
             } else if model.transcript.provisional.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(emptyCaption).font(.title3)
@@ -908,23 +913,24 @@ private struct HistoryFeed: View {
                     markers(after: nil)
                     ForEach(items) { row in
                         VStack(alignment: .leading, spacing: compact ? 2 : 5) {
-                            if row.userConfirmed {
+                            if row.userConfirmed || row.recognitionConflict != nil {
                                 Text(row.correctionLabel).font(.caption2).foregroundStyle(.secondary)
                             }
                             if showTime { Text(clockText(Double(row.span.start)/1_000_000)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
                             if language.showsJapanese {
-                                SizedCaption(text: row.japanese, level: jpSize, weight: .medium)
+                                SizedCaption(text: row.japanese, level: jpSize, weight: .medium, selectable: false)
                             }
                             if language.showsChinese {
-                                SizedCaption(text: chinese(row), level: zhSize).foregroundStyle(.secondary)
+                                SizedCaption(text: chinese(row), level: zhSize, selectable: false).foregroundStyle(.secondary)
                             if case .failed = row.translation {
                                 Button { model.retry(row) } label: { Text("重试").font(.footnote).frame(minWidth: 44, minHeight: 44) }
                             }
                             }
                         }.padding(compact ? 7 : 10).frame(maxWidth: .infinity, alignment: .leading)
+                            .captionLongPress(row, selection: $correction, enabled: model.canCorrect)
+                            .withCaptionPencil(row, selection: $correction, enabled: model.canCorrect)
                             .background(row.id == model.transcript.segments.last?.id ? accent.opacity(0.09) : Color.clear,
                                         in: RoundedRectangle(cornerRadius: 7))
-                            .editableCaption(row, selection: $correction, enabled: model.canCorrect)
                             .id(row.id)
                         markers(after: row.id)
                         Divider()

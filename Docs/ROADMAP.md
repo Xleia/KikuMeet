@@ -1,6 +1,6 @@
 # KikuMeet 会议助手 — 后续开发路线图
 
-更新日期：2026-12-30
+更新日期：2026-12-31
 文档性质：持续维护的开发计划，不代表所有计划功能均已实现。具体版本以代码、Actions 与真机验收记录为准。
 
 ## 1. 产品目标与约束
@@ -39,7 +39,8 @@
 | v0.4.1 (16) | [88ef9c8](https://github.com/Xleia/KikuMeet/commit/88ef9c8e72edb4538841515f34fef016d86fd0d5) 已提交，[第 25 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52759195186) 通过，真机部分通过 | 日期、删除、旋转通过。本机模型受限，发现故障漏摘、听写和负责人问题 |
 | v0.4.1 (17) | [0483506](https://github.com/Xleia/KikuMeet/commit/0483506998838b001872b2b18be29f9ab82bb315) 已提交，[第 26 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52767148867) 通过，已装机 | 横竖屏短会验证摘要、待办、姓名、期限与规则对照。组合语音漏识别另行跟踪，长测未执行。图标终态正确，切换动画转入 v0.4.2 |
 | v0.4.2 (18) | [707d826](https://github.com/Xleia/KikuMeet/commit/707d8269061bdf871b50b5dfdfae58efd192119d) 已提交，[第 27 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52782864110) 通过，未安装，待真机验收 | [M06 单场导出和缩放图标动画](V042_DEVELOPMENT.md)，不含多项目 |
-| v0.4.3 (19) | [ec92c41](https://github.com/Xleia/KikuMeet/commit/ec92c41ae4160aac7e3363532c238071aa0c5af1) 已提交，[第 28 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52915597748) 通过。未安装，待真机验收 | [实时字幕质量、单句纠错与即时图标](V043_DEVELOPMENT.md) |
+| v0.4.3 (19) | [ec92c41](https://github.com/Xleia/KikuMeet/commit/ec92c41ae4160aac7e3363532c238071aa0c5af1) 已提交，[第 28 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52915597748) 通过。已覆盖安装，真机验收未通过 | 长按被系统菜单拦截，增强模式漏词，存在误译 |
+| v0.4.3 (20) | 开发验证中，未安装 | [铅笔编辑、识别备选、重叠句尾和中译优化](V043_DEVELOPMENT.md) |
 
 `main` 保持 v0.2.1。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 
