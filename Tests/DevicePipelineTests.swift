@@ -181,8 +181,8 @@ final class DevicePipelineTests: XCTestCase {
         await MainActor.run {
             XCTAssertNil(model.translationResourceError)
             XCTAssertTrue(model.languageReady)
+            XCTAssertFalse(model.busy)
         }
-        XCTAssertFalse(model.busy)
     }
 
     @MainActor func testCancelledStartKeepsPreviousMeetingIdentity() async {
