@@ -206,7 +206,7 @@ final class MeetingLifecycleTests: XCTestCase {
     @MainActor func testPausedMeetingKeepsIdentityClockDraftAndPermissions() async {
         var now = 7.0
         let model = MeetingModel(uptime: { now })
-        let mic = InputIdentity(uid: "fixture-mic", kind: .microphone)
+        let mic = InputIdentity(uid: "fixture-mic", port: .builtIn)
         let draft = MeetingPreparation(today: "自拟练习")
         model.assistant.save(draft, useBackground: true)
         model.authorized = true
@@ -254,7 +254,7 @@ final class MeetingLifecycleTests: XCTestCase {
     }
 
     @MainActor func testResumeRejectsUnknownAndEmptyDeviceIdentities() async {
-        for identity: InputIdentity? in [nil, InputIdentity(uid: "", kind: .microphone)] {
+        for identity: InputIdentity? in [nil, InputIdentity(uid: "", port: .builtIn)] {
             let model = MeetingModel()
             model.authorized = true
             await model.start(using: { _ in AudioSnapshot(identity: identity) })?.value
@@ -272,7 +272,7 @@ final class MeetingLifecycleTests: XCTestCase {
     @MainActor func testFailedAndCancelledResumeRemainPausedUntilSameDeviceOpens() async {
         let model = MeetingModel()
         model.selectInput(.external)
-        let usb = InputIdentity(uid: "fixture-usb", kind: .external)
+        let usb = InputIdentity(uid: "fixture-usb", port: .usb)
         model.authorized = true
         await model.start(using: { _ in AudioSnapshot(identity: usb) })?.value
         let original = model.meetingID
@@ -280,7 +280,8 @@ final class MeetingLifecycleTests: XCTestCase {
         await model.resume(using: { _ in throw AppFailure("未连接") })?.value
         XCTAssertEqual(model.phase, .paused)
         XCTAssertEqual(model.errorMessage, "未连接")
-        for device in [InputIdentity(uid: "other", kind: .external), InputIdentity(uid: "mic", kind: .microphone)] {
+        for device in [InputIdentity(uid: "other", port: .usb), InputIdentity(uid: "mic", port: .builtIn),
+                       InputIdentity(uid: "fixture-usb", port: .headset)] {
             await model.resume(using: { _ in AudioSnapshot(identity: device) })?.value
             XCTAssertEqual(model.phase, .paused)
             XCTAssertEqual(model.audio.identity, usb)

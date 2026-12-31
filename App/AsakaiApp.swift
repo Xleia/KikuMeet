@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AVFoundation
 import Translation
 import UIKit
@@ -106,7 +107,7 @@ struct MeetingView: View {
     @State private var expanded = false
     @State private var reading = false
     @State private var softKeyboard = false
-    @State private var usbStatus = "连接待确认，请测试音源"
+    @State private var passiveInputs = AudioInventory(ports: nil)
     @State private var dragStart: Double?
     @AppStorage("v030.wide") private var wideRatio = 0.50
     @AppStorage("v030.tall") private var tallRatio = 0.55
@@ -138,6 +139,7 @@ struct MeetingView: View {
     private var canStart: Bool { model.canStart }
     private var startHint: String {
         if model.checkingResources || model.preparingTranslation { return "正在准备资源…" }
+        if !model.inputConfirmed { return "请点「测试音源」，选择外接设备并用于会议" }
         if !model.speechStatus.isReady { return "请先准备日语识别资源" }
         if !model.authorized { return "请先确认音源授权" }
         if model.busy { return "正在处理任务…" }
@@ -180,7 +182,7 @@ struct MeetingView: View {
                 if phase == .active {
                     model.foreground()
                     UIApplication.shared.isIdleTimerDisabled = reading || model.phase == .running
-                    refreshUSB()
+                    refreshInputs()
                 }
                 if phase == .background {
                     reading = false; softKeyboard = false
@@ -233,7 +235,7 @@ struct MeetingView: View {
                 Button("取消", role: .cancel) {}
                 Button(hasHistory || writer.hasWork ? "确认并开始新会议" : "确认并开始") { model.authorized = true; startNow() }
             } message: {
-                Text("请确认有权处理所选音源（\(model.kind.rawValue)）。" + (hasHistory || writer.hasWork ? "\n成功开始后将清除之前的字幕、回答、草稿和生成记录。启动失败会保留上一场。" : "\n只有确认后才会开启采集。"))
+                Text("请确认有权处理所选音源（\(model.selectedDevice?.label ?? model.kind.title)）。" + (hasHistory || writer.hasWork ? "\n成功开始后将清除之前的字幕、回答、草稿和生成记录。启动失败会保留上一场。" : "\n只有确认后才会开启采集。"))
             }
             .alert("清空本场字幕？", isPresented: $confirmClear) {
                 Button("取消", role: .cancel) {}
@@ -259,7 +261,7 @@ struct MeetingView: View {
                         .font(.title2).foregroundStyle(accent)
                     Text("已确认有权处理当前音源").font(.subheadline)
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(model.busy)
+            }.buttonStyle(.plain).disabled(model.busy || !model.inputConfirmed)
                 .accessibilityValue(model.authorized ? "已勾选" : "未勾选")
             Button { requestStart() } label: {
                 Label("开始会议", systemImage: "play.fill").font(.headline)
@@ -339,7 +341,7 @@ struct MeetingView: View {
         HStack(spacing: 12) {
             Menu {
                 ForEach(InputKind.allCases, id: \.self) { kind in
-                    Button(kind.rawValue) { model.selectInput(kind); savedInput = model.kind.rawValue }
+                    Button(kind.title) { model.selectInput(kind); savedInput = model.kind.rawValue }
                 }
             } label: {
                 HStack {
@@ -347,7 +349,7 @@ struct MeetingView: View {
                         .font(.title2).frame(width: 42, height: 44).background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 4) {
-                            Text(model.kind.rawValue).font(.headline)
+                            Text(model.kind.title).font(.headline)
                             Image(systemName: "chevron.down").font(.caption2.bold())
                         }
                         Text(sourceDetail).font(.caption).lineLimit(2)
@@ -363,23 +365,23 @@ struct MeetingView: View {
         }.buttonStyle(.plain).foregroundStyle(.white).padding(16)
             .background(LinearGradient(colors: [brand, Color(red: 0, green: 0.34, blue: 0.31)],
                                        startPoint: .trailing, endPoint: .leading), in: RoundedRectangle(cornerRadius: 20))
-            .onAppear { refreshUSB() }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in refreshUSB() }
+            .onAppear { refreshInputs() }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: RunLoop.main)) { _ in refreshInputs() }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.availableInputsChangeNotification)
+                .receive(on: RunLoop.main)) { _ in refreshInputs() }
     }
     private var sourceDetail: String {
         if model.phase == .running { return model.backgroundCapture ? "采集中 · 允许后台" : "正在采集" }
         if model.phase == .paused { return "已暂停 · 继续时核验原音源" }
         if model.kind == .microphone { return "接收周围的声音" }
-        return usbStatus
+        if let device = model.selectedDevice { return "已选 " + device.name + " · 启动时核验" }
+        let count = passiveInputs.candidates(for: .external).count
+        return count == 0 ? "待主动检测 · 请测试音源" : "可见 \(count) 个候选 · 请测试并选择"
     }
-    private func refreshUSB() {
-        guard let inputs = AVAudioSession.sharedInstance().availableInputs else {
-            usbStatus = "连接待确认，请测试音源"
-            return
-        }
-        let devices = inputs.filter { $0.portType == .usbAudio }
-        usbStatus = devices.count == 1 ? "已检测到 · " + devices[0].portName :
-            (devices.isEmpty ? "未检测到，请测试音源" : "检测到多个 USB 输入")
+    private func refreshInputs() {
+        // Never configure or activate a session from home, rotation or foreground.
+        passiveInputs = AudioInventory(ports: AVAudioSession.sharedInstance().availableInputs?.map { AudioPortInfo($0) })
     }
     private var speedControls: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -418,7 +420,7 @@ struct MeetingView: View {
                     HStack(spacing: 14) {
                         Label("KikuMeet", systemImage: "waveform").font(.headline)
                         phaseLabel
-                        if model.phase == .running { Text(model.kind.rawValue).font(.footnote).foregroundStyle(.secondary) }
+                        if model.phase == .running { Text(model.kind.title).font(.footnote).foregroundStyle(.secondary) }
                     }.fixedSize(horizontal: true, vertical: false)
                     HStack { Text("KikuMeet").font(.headline); phaseLabel }.fixedSize(horizontal: true, vertical: false)
                     phaseLabel
@@ -428,7 +430,7 @@ struct MeetingView: View {
                     Text("实时会议").font(.title2.bold()).lineLimit(1)
                     HStack(spacing: 5) {
                         phaseLabel
-                        if model.phase == .running { Text("· \(model.kind.rawValue)").font(.caption).foregroundStyle(.secondary) }
+                        if model.phase == .running { Text("· \(model.kind.title)").font(.caption).foregroundStyle(.secondary) }
                     }
                 }
             }
@@ -458,12 +460,14 @@ struct MeetingView: View {
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
         }
         if !active && !canStart {
-            Text(model.busy ? "正在处理任务…" : "请竖屏打开资源详情，准备日语识别资源。").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
+            Text(startHint).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
         }
     }
     private var meetingTools: some View {
         Menu {
             Button("会前准备") { tool = .preparation }
+            if !active { Button("测试音源") { tool = .meter }.disabled(model.busy) }
+            Button("性能诊断") { tool = .diagnostics }
             if !assistant.preparation.topics.isEmpty { Button("日语汇报") { tool = .report } }
             Button("快捷设置 · 后台采集与 AI 授权") { tool = .quick }
             Button("全部历史字幕") { tool = .history }
@@ -859,7 +863,12 @@ struct MeetingView: View {
         case .archive: MeetingArchiveView(writer: writer)
         case .glossary: GlossaryView(data: $customGlossary, meeting: model)
         case .diagnostics: DiagnosticsView(model: model)
-        case .meter: MeterTool(initial: model.kind)
+        case .meter:
+            MeterTool(initial: model.kind, selection: model.wiredSelection) { choice in
+                guard model.chooseWired(choice) else { return false }
+                savedInput = model.kind.rawValue
+                return true
+            }
         case .demo: DemoTool()
         }
     }
@@ -1059,49 +1068,6 @@ private struct Resources: View {
         }
     }
 }
-private struct MeterTool: View {
-    let initial: InputKind
-    @StateObject private var meter = MeetingModel()
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openURL) private var openURL
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("输入") {
-                    Picker("音源", selection: Binding(get: { meter.kind }, set: { meter.selectInput($0) })) {
-                        ForEach(InputKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.disabled(meter.busy)
-                    Toggle("已确认有权处理当前音源", isOn: $meter.authorized).disabled(meter.busy)
-                    if meter.phase == .idle { Button("开始音源测试") { meter.start() }.disabled(!meter.authorized || meter.busy) }
-                    else { Button("停止", role: .destructive) { meter.stop() } }
-                }
-                Section("最近实际输入") {
-                    Text(meter.audio.input)
-                    if meter.phase == .idle { Text("已停止，显示本次最后一次采样。").font(.caption).foregroundStyle(.secondary) }
-                    Text("\(Int(meter.audio.rate)) Hz · \(meter.audio.channels) 声道")
-                    ProgressView(value: max(0,min(1,(meter.audio.level+80)/80)))
-                    Text("\(meter.audio.level, specifier: "%.1f") dBFS · RMS")
-                    Text("峰值 \(meter.audio.metrics.peakDB, specifier: "%.1f") dBFS")
-                    if meter.audio.metrics.quietSeconds >= 3 {
-                        Text("持续低电平，请检查音源和电脑音量。").foregroundStyle(.orange).font(.caption)
-                    }
-                    if meter.audio.metrics.peakDB >= -1 && meter.audio.metrics.sampledAt != nil {
-                        Text("采样峰值接近上限，请降低输出音量。").foregroundStyle(.orange).font(.caption)
-                    }
-                    Text("只测音量，不识别、不保存音频。").font(.caption)
-                }
-                if let error = meter.errorMessage { Text(error).foregroundStyle(.orange) }
-                if meter.permissionStatus == .denied {
-                    Button("打开系统设置") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
-                }
-            }.navigationTitle("音源测试")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { meter.stop(); dismiss() } } }
-        }.onAppear { meter.switchMode(.meter); meter.selectInput(initial) }
-            .onDisappear { meter.stop() }
-            .onChange(of: scenePhase) { _, phase in if phase == .background { meter.background() } else if phase == .active { meter.foreground() } }
-    }
-}
 private struct DemoTool: View {
     @State private var index = 1
     @Environment(\.dismiss) private var dismiss
@@ -1174,6 +1140,7 @@ struct DiagnosticsView: View {
                     LabeledContent("生成／选句", value: ms(model.generationMS))
                     Text("定稿延迟从片段结束算起，包含音频缓冲与系统调度时间。").font(.caption)
                 }
+                AudioDiagnosticSections(model: model, selectable: false)
                 Section("音频与识别流") {
                     let metrics = model.audio.metrics
                     let events = model.transcript.events

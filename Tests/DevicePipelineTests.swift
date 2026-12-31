@@ -7,6 +7,82 @@ import XCTest
 
 // Uses synthetic PCM and injected resource results only. No microphone or downloads.
 final class DevicePipelineTests: XCTestCase {
+    func testPortMappingUsesAVFoundationConstants() {
+        XCTAssertEqual(AudioPort(.builtInMic), .builtIn)
+        XCTAssertEqual(AudioPort(.usbAudio), .usb)
+        XCTAssertEqual(AudioPort(.headsetMic), .headset)
+        XCTAssertEqual(AudioPort(.lineIn), .line)
+        XCTAssertEqual(AudioPort(.bluetoothHFP), .unsupported)
+        XCTAssertEqual(AudioPort(.headphones), .unsupported)
+        XCTAssertEqual(InputProfile.measurement.category, .record)
+        XCTAssertEqual(InputProfile.measurement.mode, .measurement)
+        XCTAssertEqual(InputProfile.standard.category, .record)
+        XCTAssertEqual(InputProfile.standard.mode, .default)
+        XCTAssertEqual(InputProfile.duplex.category, .playAndRecord)
+        XCTAssertEqual(InputProfile.duplex.mode, .default)
+    }
+
+    func testPreferredDoesNotAuthorizeAnAmbiguousOrDifferentActualRoute() {
+        let target = AudioPortInfo(name: "test", rawType: "line", type: .line, uid: "one")
+        let mic = AudioPortInfo(name: "test", rawType: "mic", type: .builtIn, uid: "two")
+        var snapshot = AudioDiagnostics()
+        snapshot.preferred = target
+        snapshot.requested = target.identity
+        let rejected: [[AudioPortInfo]] = [[], [mic], [target, mic], [target, target]]
+        for actual in rejected {
+            snapshot.actual = actual
+            XCTAssertFalse(snapshot.matched)
+        }
+        snapshot.actual = [target]
+        XCTAssertTrue(snapshot.matched)
+    }
+
+    @MainActor func testWiredHandoffDoesNotAuthorizeOrReplaceAPausedMeeting() async {
+        let meter = MeetingModel(), live = MeetingModel()
+        let input = AudioPortInfo(name: "test", rawType: "line", type: .line, uid: "one")
+        let choice = WiredSelection(device: input, profile: .duplex)
+        meter.switchMode(.meter)
+        meter.selectInput(.external)
+        XCTAssertFalse(meter.inputConfirmed)
+        XCTAssertTrue(meter.chooseWired(choice))
+        meter.authorized = true
+        XCTAssertTrue(live.chooseWired(choice))
+        XCTAssertEqual(live.wiredSelection, meter.wiredSelection)
+        XCTAssertFalse(live.authorized)
+        meter.selectProfile(.standard)
+        XCTAssertFalse(meter.authorized)
+        XCTAssertFalse(meter.inputConfirmed)
+        XCTAssertEqual(live.inputProfile, .duplex)
+        live.authorized = true
+        await live.start(using: { _ in AudioSnapshot(identity: input.identity) })?.value
+        live.interrupt(reason: "断开")
+        let other = AudioPortInfo(name: "test", rawType: "USB", type: .usb, uid: "two")
+        XCTAssertFalse(live.chooseWired(WiredSelection(device: other, profile: .measurement)))
+        XCTAssertEqual(live.wiredSelection, choice)
+        XCTAssertEqual(live.phase, .paused)
+        live.stop()
+        live.selectInput(.microphone)
+        XCTAssertNil(live.wiredSelection)
+        XCTAssertEqual(live.inputProfile, .measurement)
+    }
+
+    @MainActor func testProbeCancelledBeforeOpeningCannotAuthorizeOrResume() async {
+        let meter = MeetingModel()
+        meter.switchMode(.meter)
+        meter.selectInput(.external)
+        meter.probeInputs()
+        XCTAssertEqual(meter.phase, .preparing)
+        // No suspension before cancellation. Never activates hardware.
+        meter.background()
+        meter.foreground()
+        await Task.yield()
+        XCTAssertFalse(meter.busy)
+        XCTAssertFalse(meter.diagnostics.active)
+        XCTAssertNil(meter.audio.identity)
+        XCTAssertFalse(meter.authorized)
+        XCTAssertFalse(meter.inputConfirmed)
+    }
+
     func testGracefulDrainNeverReopensTapOrRevivesAbortedInput() {
         let gate = CaptureGate()
         XCTAssertTrue(gate.beginDrain())

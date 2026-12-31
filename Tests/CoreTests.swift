@@ -500,12 +500,12 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(ReplyPolicy.validated("c1,y2,n1", for: DemoLine.lines[0].japanese))
     }
     func testExternalUnplugAndSwitch() {
-        let usb = InputIdentity(uid: "usb-1", kind: .external)
+        let usb = InputIdentity(uid: "usb-1", port: .usb)
         let guardrail = RouteGuard(expected: usb)
         XCTAssertTrue(guardrail.permits([usb]))
         XCTAssertFalse(guardrail.permits([]))
-        XCTAssertFalse(guardrail.permits([.init(uid: "mic", kind: .microphone)]))
-        XCTAssertFalse(guardrail.permits([.init(uid: "usb-2", kind: .external)]))
+        XCTAssertFalse(guardrail.permits([.init(uid: "mic", port: .builtIn)]))
+        XCTAssertFalse(guardrail.permits([.init(uid: "usb-2", port: .usb)]))
     }
     func testCoveredRangeReplacement() throws {
         var t = Transcript(); let id = t.begin()

@@ -438,14 +438,21 @@ struct Transcript: Sendable {
     }
 }
 
-enum InputKind: String, CaseIterable, Sendable { case microphone = "内置麦克风", external = "USB 音频输入" }
+enum InputKind: String, CaseIterable, Sendable {
+    // Keep v021.input compatible. Display names must not change the saved choice.
+    case microphone = "内置麦克风", external = "USB 音频输入"
+    var title: String { self == .external ? "外接有线音频" : rawValue }
+}
 struct InputIdentity: Equatable, Sendable {
     let uid: String
-    let kind: InputKind
+    let port: AudioPort
+    var kind: InputKind? { port.kind }
 }
 struct RouteGuard: Sendable {
     let expected: InputIdentity
-    func permits(_ actual: InputIdentity?) -> Bool { !expected.uid.isEmpty && actual == expected }
+    func permits(_ actual: InputIdentity?) -> Bool {
+        expected.kind != nil && !expected.uid.isEmpty && actual == expected
+    }
     func permits(_ actual: [InputIdentity]) -> Bool { actual.count == 1 && permits(actual.first) }
 }
 

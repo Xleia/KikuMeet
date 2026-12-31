@@ -94,7 +94,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
 
 @MainActor final class AudioCapture {
     private var engine: AVAudioEngine?
-    private var activeSession = false
+    private var audioRun: AudioInputRun?
     private var tapInstalled = false
     private var gate: CaptureGate?
     private var frames: AsyncStream<OwnedBuffer>.Continuation?
@@ -102,57 +102,82 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
     private var meterTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
-    nonisolated private static func identity(_ port: AVAudioSessionPortDescription) -> InputIdentity? {
-        guard !port.uid.isEmpty else { return nil }
-        switch port.portType {
-        case .builtInMic: return .init(uid: port.uid, kind: .microphone)
-        case .usbAudio: return .init(uid: port.uid, kind: .external)
-        default: return nil
-        }
-    }
     nonisolated private static func matches(_ rule: RouteGuard) -> Bool {
         let ports = AVAudioSession.sharedInstance().currentRoute.inputs
         guard ports.count == 1, let port = ports.first else { return false }
-        return rule.permits(identity(port))
+        return rule.permits(InputIdentity(uid: port.uid, port: AudioPort(port.portType)))
     }
-    func start(kind: InputKind, required: InputIdentity?, target: AVAudioFormat?,
+
+    // Detection uses the exact same configuration and inventory as capture but no engine or tap.
+    func probe(kind: InputKind, profile: InputProfile,
+               update: @escaping @MainActor (AudioDiagnostics) -> Void,
+               onFailure: @escaping @MainActor @Sendable (String) -> Void) async throws {
+        try Task.checkCancellation()
+        stop()
+        let run = AudioInputRun(update: update)
+        audioRun = run
+        let localGate = CaptureGate()
+        gate = localGate
+        do {
+            try run.activate(profile, kind: kind, required: nil, fail: Self.failureHandler(gate: localGate, handler: onFailure))
+            _ = try await run.enumerate(kind: kind, required: nil, probe: true)
+            try Task.checkCancellation()
+            guard audioRun === run, localGate.isOpen() else { throw AppFailure("检测已中断，请重新检测。") }
+            stop()
+        } catch {
+            if audioRun === run { stop(failure: error is CancellationError ? nil : error.localizedDescription) }
+            throw error
+        }
+    }
+
+    func start(kind: InputKind, required: InputIdentity?, profile: InputProfile,
+               update: @escaping @MainActor (AudioDiagnostics) -> Void, target: AVAudioFormat?,
                input: AsyncStream<AnalyzerInput>.Continuation?,
                onMetrics: @escaping @MainActor @Sendable (AudioMetrics) -> Void,
-               onFailure: @escaping @MainActor @Sendable (String) -> Void) throws -> AudioSnapshot {
+               onFailure: @escaping @MainActor @Sendable (String) -> Void) async throws -> AudioSnapshot {
+        try Task.checkCancellation()
         stop()
         let session = AVAudioSession.sharedInstance()
+        let run = AudioInputRun(update: update)
+        audioRun = run
+        let localGate = CaptureGate()
+        gate = localGate
+        let fail = Self.failureHandler(gate: localGate, handler: onFailure)
         do {
-            try session.setCategory(.record, mode: .measurement, options: [])
-            try session.setActive(true); activeSession = true
-            let choices = (session.availableInputs ?? []).filter { Self.identity($0)?.kind == kind }
-            guard choices.count == 1, let port = choices.first, let expected = Self.identity(port) else {
-                throw AppFailure(kind == .external ? "未找到唯一 USB 音频输入。检查采集设备是否真的支持输入。" : "未找到唯一内置麦克风。请断开其他音源后重试。")
+            try run.activate(profile, kind: kind, required: required, fail: fail)
+            let device = try await run.enumerate(kind: kind, required: required, probe: false)
+            try Task.checkCancellation()
+            guard audioRun === run, localGate.isOpen() else { throw AppFailure("音源检测已中断。") }
+            let rule = try await run.select(device)
+            try Task.checkCancellation()
+            guard audioRun === run, localGate.isOpen(), Self.matches(rule) else {
+                throw AppFailure("启动前实际输入已改变，已取消采集。")
             }
-            guard required == nil || required == expected else {
-                throw AppFailure("音源与本场不一致。请接回原设备，或结束后另开会议。")
-            }
-            try session.setPreferredInput(port)
-            let rule = RouteGuard(expected: expected)
-            guard Self.matches(rule) else { throw AppFailure("实际输入与所选音源不一致。未开始采集，请重新连接后重试。") }
             let newEngine = AVAudioEngine(); engine = newEngine
             let node = newEngine.inputNode
             let format = node.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw AppFailure("输入格式无效，重新连接音源。") }
+            guard format.sampleRate.isFinite, format.sampleRate > 0, format.channelCount > 0 else {
+                throw AudioInputIssue.invalidFormat
+            }
             if let target, format != target, AVAudioConverter(from: format, to: target) == nil {
                 throw AppFailure("无法转换当前音源格式，请更换输入设备。")
             }
-            let localGate = CaptureGate(); gate = localGate
             let depth = 24
             // One extra buffer for the worker and one for the tap.
             let pool = try AudioBufferPool(format: format, capacity: 4096, count: depth + 2)
             let (stream, continuation) = AsyncStream<OwnedBuffer>.makeStream(bufferingPolicy: .bufferingOldest(depth))
             frames = continuation
-            let fail: @Sendable (String) -> Void = Self.failureHandler(gate: localGate, handler: onFailure)
             let center = NotificationCenter.default
             observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil, using: Self.routeObserver(rule: rule, fail: fail)))
-            observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil, using: Self.notificationHandler("系统中断音频，请核验音源。", fail: fail)))
-            observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil, using: Self.notificationHandler("音频服务已重置，请核验音源。", fail: fail)))
+            observers.append(center.addObserver(forName: AVAudioSession.availableInputsChangeNotification, object: session, queue: nil) { _ in
+                let listed = AVAudioSession.sharedInstance().availableInputs?.map { AudioPortInfo($0) }
+                let inventory = AudioInventory(ports: listed)
+                if case .failure = inventory.resolve(kind, required: rule.expected) {
+                    fail("所选输入已断开或无法核验，采集已停止。")
+                }
+            })
             observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: newEngine, queue: nil, using: Self.notificationHandler("音频配置改变，已停止。请重新核验输入。", fail: fail)))
+            guard localGate.isOpen(), Self.matches(rule) else { throw AudioInputIssue.missingSelection }
             node.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(rule: rule, gate: localGate, pool: pool, continuation: continuation, fail: fail))
             tapInstalled = true
             newEngine.prepare(); try newEngine.start()
@@ -167,12 +192,17 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 }
             }
             worker = Self.consume(stream, pool: pool, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, meter: meter, fail: fail)
-            return AudioSnapshot(identity: expected, input: "\(port.portName) [\(port.portType.rawValue)]", rate: format.sampleRate, channels: Int(format.channelCount))
-        } catch { stop(); throw error }
+            run.running()
+            return AudioSnapshot(identity: rule.expected, input: device.label, rate: format.sampleRate, channels: Int(format.channelCount))
+        } catch {
+            // A cancelled waiter may finish after a different attempt already owns the session.
+            if audioRun === run { stop(failure: error is CancellationError ? nil : error.localizedDescription) }
+            throw error
+        }
     }
-    var isAccepting: Bool { gate?.isOpen() == true }
+    var isAccepting: Bool { tapInstalled && gate?.isOpen() == true }
     @discardableResult
-    func stop(drain: Bool = false) -> Task<Void, Never>? {
+    func stop(drain: Bool = false, failure: String? = nil) -> Task<Void, Never>? {
         let draining = drain && gate?.beginDrain() == true
         if !draining { gate?.close() }
         gate = nil
@@ -184,10 +214,8 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         if !draining { remaining?.cancel() }
         worker = nil
         meterTask?.cancel(); meterTask = nil
-        if activeSession {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            activeSession = false
-        }
+        audioRun?.finish(failure: failure)
+        audioRun = nil
         return draining ? remaining : nil
     }
     nonisolated private static func failureHandler(gate: CaptureGate, handler: @escaping @MainActor @Sendable (String) -> Void) -> @Sendable (String) -> Void {

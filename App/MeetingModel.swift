@@ -15,6 +15,14 @@ import CoreMedia
     let writer: ExpressionModel
     @Published private(set) var mode: Mode = .live
     @Published private(set) var kind: InputKind = .microphone
+    @Published private(set) var selectedDevice: AudioPortInfo?
+    @Published private(set) var inputProfile: InputProfile = .measurement
+    @Published private(set) var diagnostics = AudioDiagnostics()
+    var inputConfirmed: Bool { kind == .microphone || selectedDevice?.identity?.kind == .external }
+    var wiredSelection: WiredSelection? {
+        guard kind == .external, let selectedDevice else { return nil }
+        return WiredSelection(device: selectedDevice, profile: inputProfile)
+    }
     @Published var authorized = false
     @Published var demoIndex = 1
     @Published var useModel = true
@@ -99,7 +107,7 @@ import CoreMedia
         self.transcript = transcript
     }
 
-    var canStart: Bool { !busy && speechStatus.isReady }
+    var canStart: Bool { !busy && speechStatus.isReady && inputConfirmed }
     var busy: Bool { phase != .idle || checkingResources || preparingTranslation || !translationWork.isEmpty }
     var languageReady: Bool { speechStatus.isReady && translationStatus.isReady }
     var elapsed: TimeInterval { timeline.elapsed(at: uptime()) }
@@ -113,7 +121,59 @@ import CoreMedia
     }
     func selectInput(_ newKind: InputKind) {
         guard !busy, kind != newKind else { return }
-        kind = newKind; authorized = false
+        kind = newKind
+        resetSelection(profile: .measurement)
+    }
+    private func resetSelection(profile: InputProfile) {
+        inputProfile = profile
+        selectedDevice = nil
+        authorized = false
+        if mode == .meter {
+            errorMessage = nil
+            audio = AudioSnapshot()
+            diagnostics = AudioDiagnostics()
+        }
+    }
+    func selectProfile(_ profile: InputProfile) {
+        guard mode == .meter, !busy, kind == .external, inputProfile != profile else { return }
+        resetSelection(profile: profile)
+    }
+    @discardableResult
+    func chooseWired(_ selection: WiredSelection) -> Bool {
+        guard !busy, !inBackground, selection.device.identity?.kind == .external else { return false }
+        kind = .external
+        inputProfile = selection.profile
+        selectedDevice = selection.device
+        authorized = false
+        errorMessage = nil
+        if mode == .meter { audio = AudioSnapshot() }
+        return true
+    }
+
+    func probeInputs() {
+        guard mode == .meter, !busy, !inBackground else { return }
+        resetSelection(profile: inputProfile)
+        let id = UUID()
+        runID = id
+        phase = .preparing
+        startTask = Task { [weak self] in
+            guard let self, self.runID == id else { return }
+            do {
+                try await self.capture.probe(kind: self.kind, profile: self.inputProfile,
+                    update: { [weak self] in self?.diagnostics = $0 },
+                    onFailure: { [weak self] reason in self?.captureFailed(id, reason) })
+                guard self.runID == id else { return }
+                self.releaseInput(keepingMeeting: false)
+            } catch {
+                guard self.runID == id else { return }
+                self.interrupt(reason: error.localizedDescription)
+            }
+        }
+    }
+    private func captureFailed(_ id: UUID, _ reason: String) {
+        guard runID == id else { return }
+        capture.stop(failure: reason)
+        interrupt(reason: reason)
     }
     var version: String {
         "v" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
@@ -268,10 +328,12 @@ import CoreMedia
 
     private func openDevice(resuming: Bool) {
         let chosenMode = mode, chosenKind = kind, fast = fastCaptions
-        let required = resuming ? audio.identity : nil
+        let required = resuming ? audio.identity : selectedDevice?.identity
         launch(resuming: resuming) { [weak self] id in
             guard let self else { throw CancellationError() }
             guard !resuming || required != nil else { throw AppFailure("无法核验原音源，请结束后另开会议。") }
+            guard chosenKind != .external || required?.kind == .external else { throw AudioInputIssue.unconfirmed }
+            if chosenMode == .meter { self.audio = AudioSnapshot() }
             let snapshot = try await self.openCapture(id, chosenMode, chosenKind, fast, required)
             guard self.capture.isAccepting else { throw AppFailure("启动时音源已停止。") }
             return snapshot
@@ -384,13 +446,13 @@ import CoreMedia
             guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
         }
         guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
-        return try self.capture.start(kind: chosenKind, required: required, target: format, input: self.inputs, onMetrics: { [weak self] metrics in
-            guard let self, self.runID == id, self.capture.isAccepting else { return }
-            self.audio.metrics = metrics.addingTotals(from: self.previousMetrics)
-        }, onFailure: { [weak self] reason in
-            guard let self, self.runID == id else { return }
-            self.interrupt(reason: reason)
-        })
+        return try await capture.start(kind: chosenKind, required: required, profile: inputProfile,
+            update: { [weak self] in self?.diagnostics = $0 }, target: format, input: inputs,
+            onMetrics: { [weak self] metrics in
+                guard let self, self.runID == id, self.capture.isAccepting else { return }
+                self.audio.metrics = metrics.addingTotals(from: self.previousMetrics)
+            },
+            onFailure: { [weak self] reason in self?.captureFailed(id, reason) })
     }
     private func receive(_ id: UUID, _ range: CMTimeRange, _ text: AttributedString, _ final: Bool,
                          alternatives: [String]) {
