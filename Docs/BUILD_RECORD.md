@@ -1,5 +1,20 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-31 · v0.4.3 (22) 有线音频专项
+
+独立分支 `fix/v0.4.3-wired-audio` 的 [2689605](https://github.com/Xleia/KikuMeet/commit/2689605d66190cbe5ce6b1d625b681d2d068ee51) 在[第 33 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52980755510/job/164039063879) 通过。使用 macos-26-intel 和 Xcode 26.6。未合并 main。
+
+| 范围 | 结果 |
+| --- | --- |
+| Windows 本地 | 生成工程和共享 Scheme 核对通过，Python 24 项通过，提交格式检查通过。未在本机运行 Swift 或 Xcode |
+| Actions | 工程和打包检查、Python 24 项、SwiftPM 核心 102 项通过 |
+| iOS 模拟器 | 166 项通过（含核心测试），0 失败。覆盖手动选源、身份不符、超时、取消、续会和电平。使用合成数据。Xcode 提示未依赖 AppIntents 而跳过元数据提取 |
+| iPhoneOS Release | [下载未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52980755510/artifacts/18337865473)。本机回读确认 full、提交、0.4.3 (22)、com.asakai.practice、iOS 26.0、仅音频后台模式、arm64、内外层 CRC 与 SHA-256 |
+| 真机 | 未安装，待[有线输入专项验收](V043_WIRED_AUDIO.md)。设备实际类型、信号、路由切换与断开延迟、续会和长测均需实机验证 |
+
+- ZIP SHA-256 为 `a200d2b9c73b499ea8a71a1a714c45ee9b24704ea8119efd9a1f5ffba5bd113f`
+- IPA SHA-256 为 `6993a88455875bbd8d2c92ec1439f327d8f80c2fc9bab5148ac2e3cafb773cf5`
+
 ## 2026-12-31 · v0.4.3 (21)
 
 [develop 的 e1b5375](https://github.com/Xleia/KikuMeet/commit/e1b5375c098702b9a5ae6e55655423243d7dacfc) 在 [第 32 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52936894144/job/163893177419) 通过。运行器为 macos-26-intel，Xcode 26.6。
