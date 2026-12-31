@@ -32,7 +32,8 @@ def phase(key,kind,files): return add(key,isa=kind,buildActionMask='2147483647',
 app_files=[]; test_files=[]; groups=[]
 for folder in ('Core','App','Tests'):
     refs=[]
-    for p in sorted((ROOT/folder).glob('*.swift')):
+    # WindowsPath sorts case-insensitively, unlike PosixPath on the macOS runner.
+    for p in sorted((ROOT/folder).glob('*.swift'), key=lambda path: path.name):
         k=f'{folder}/{p.name}'; f=file(k,p.name,'sourcecode.swift'); refs.append(f)
         (test_files if folder=='Tests' else app_files).append(build('build:'+k,f))
     groups.append(group('group:'+folder,folder,refs))
