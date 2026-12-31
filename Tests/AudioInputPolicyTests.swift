@@ -6,6 +6,49 @@ import XCTest
 #endif
 
 final class AudioInputPolicyTests: XCTestCase {
+    func testGainIsAttenuationOnlyAndDeviceGainIsOptIn() {
+        XCTAssertEqual(InputGain().scale, 1)
+        XCTAssertEqual(InputGain(reductionDB: -8).scale, 1)
+        XCTAssertEqual(InputGain(reductionDB: 20).scale, 0.1, accuracy: 0.00001)
+        XCTAssertEqual(InputGain(reductionDB: 100).scale, 0.01, accuracy: 0.00001)
+        XCTAssertNil(InputGain().device)
+        XCTAssertNil(InputGain(device: .nan).device)
+        XCTAssertNil(InputGain(device: 2).device)
+        XCTAssertEqual(InputGain(device: 0).device, 0)
+    }
+
+    func testFullScaleMustBeConsecutiveOnSameChannelAndRail() {
+        var detector = FullScaleDetector()
+        detector.prepare(channels: 2)
+        XCTAssertFalse(detector.observe(1, channel: 0))
+        XCTAssertFalse(detector.observe(1, channel: 1))
+        XCTAssertFalse(detector.observe(1, channel: 0))
+        XCTAssertFalse(detector.observe(-1, channel: 0))
+        XCTAssertFalse(detector.observe(-1, channel: 0))
+        XCTAssertTrue(detector.observe(-1, channel: 0))
+        XCTAssertFalse(detector.observe(0, channel: 0))
+        XCTAssertFalse(detector.observe(-1, channel: 0))
+        XCTAssertFalse(detector.observe(1, channel: 1))
+        XCTAssertTrue(detector.observe(32767.0 / 32768, channel: 1))
+    }
+
+    func testPeakAndClipRiskExpireIndependentlyAfterTenSeconds() {
+        var window = PeakWindow()
+        window.record(peak: -12, risk: false, now: 0)
+        window.record(peak: 0, risk: true, now: 0.01)
+        window.record(peak: 0, risk: false, now: 1)
+        window.record(peak: -10, risk: false, now: 2)
+        window.record(peak: -15, risk: false, now: 10)
+        XCTAssertTrue(window.atRisk)
+        window.record(peak: -18, risk: false, now: 10.5)
+        XCTAssertFalse(window.atRisk)
+        XCTAssertEqual(window.peakDB, 0)
+        window.record(peak: -22, risk: false, now: 11)
+        XCTAssertEqual(window.peakDB, -10)
+        window.record(peak: -22, risk: false, now: 12)
+        XCTAssertEqual(window.peakDB, -15)
+    }
+
     private func port(_ type: AudioPort, _ id: String = "A") -> AudioPortInfo {
         AudioPortInfo(name: "Same name", rawType: "fixture", type: type, uid: id)
     }

@@ -33,6 +33,7 @@ enum InputProfile: String, CaseIterable, Sendable {
 struct WiredSelection: Equatable, Sendable {
     let device: AudioPortInfo
     let profile: InputProfile
+    var gain = InputGain()
 }
 
 extension AudioPort {
@@ -71,6 +72,8 @@ struct AudioDiagnostics: Sendable {
     var changes = 0
     var initialCount: Int?
     var failure: String?
+    var gainAdjustable = false
+    var deviceGain: Float?
     var matched: Bool {
         guard let requested, actual.count == 1 else { return false }
         return RouteGuard(expected: requested).permits(actual.first?.identity)
@@ -90,6 +93,7 @@ struct AudioDiagnostics: Sendable {
     private var snapshot = AudioDiagnostics()
     private let update: @MainActor (AudioDiagnostics) -> Void
     private var closed = false
+    private var originalGain: Float?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     init(update: @escaping @MainActor (AudioDiagnostics) -> Void) { self.update = update }
@@ -161,6 +165,9 @@ struct AudioDiagnostics: Sendable {
         snapshot.mode = session.mode.rawValue
         snapshot.rate = session.sampleRate
         snapshot.channels = session.inputNumberOfChannels
+        let wired = snapshot.matched && snapshot.kind == .external
+        snapshot.gainAdjustable = wired && session.isInputGainSettable
+        snapshot.deviceGain = wired ? session.inputGain : nil
         if let began { snapshot.enumerationMS = Int((now - began) * 1000) }
         if let switching { snapshot.routeMS = Int((now - switching) * 1000) }
         update(snapshot)
@@ -211,6 +218,37 @@ struct AudioDiagnostics: Sendable {
         return rule
     }
 
+    private var ownsWiredInput: Bool {
+        guard Self.owner === self, !closed, snapshot.active,
+              let expected = snapshot.requested, expected.kind == .external else { return false }
+        let inputs = session.currentRoute.inputs
+        guard inputs.count == 1, let actual = inputs.first,
+              RouteGuard(expected: expected).permits(AudioPortInfo(actual).identity) else { return false }
+        let inventory = AudioInventory(ports: session.availableInputs?.map { AudioPortInfo($0) })
+        if case .success = inventory.resolve(.external, required: expected) { return true }
+        return false
+    }
+
+    func setDeviceGain(_ value: Float) throws -> Float {
+        guard ownsWiredInput else { throw AudioInputIssue.missingSelection }
+        guard session.isInputGainSettable, (0...1).contains(value) else {
+            throw AppFailure("当前输入不支持调节设备增益，请重新检测并使用默认增益。")
+        }
+        if originalGain == nil {
+            let baseline = session.inputGain
+            guard (0...1).contains(baseline) else { throw AppFailure("设备增益读数无效。") }
+            originalGain = baseline
+        }
+        do { try session.setInputGain(value) }
+        catch { throw AppFailure("系统未能调节设备增益，请重新测试。") }
+        guard ownsWiredInput else { throw AudioInputIssue.missingSelection }
+        refresh()
+        guard let actual = snapshot.deviceGain, (0...1).contains(actual) else {
+            throw AppFailure("无法确认设备增益，请重新测试。")
+        }
+        return actual
+    }
+
     func running() {
         snapshot.stage = "采集中"
         refresh()
@@ -227,6 +265,11 @@ struct AudioDiagnostics: Sendable {
         else if began != nil || switching != nil { snapshot.stage = "已取消" }
         // Keep values from BEFORE deactivation. The inactive system route may already be the phone mic.
         refresh()
+        // Never write a saved gain to a replacement route (including the phone mic).
+        if let originalGain, ownsWiredInput, session.isInputGainSettable {
+            do { try session.setInputGain(originalGain) }
+            catch { snapshot.failure = failure ?? "无法恢复原设备增益，请重新核对。" }
+        }
         closed = true
         if snapshot.active {
             do {

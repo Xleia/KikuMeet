@@ -578,6 +578,7 @@ struct TranslationWorkQueue: Sendable {
 
 /// Worker-side measurements; publish only sampled scalar summaries to the UI.
 struct AudioMetrics: Sendable {
+    var wired: WiredLevels?
     private(set) var inputSeconds: Double = 0
     private(set) var submittedSeconds: Double = 0
     private(set) var buffers = 0

@@ -40,7 +40,7 @@ final class DevicePipelineTests: XCTestCase {
     @MainActor func testWiredHandoffDoesNotAuthorizeOrReplaceAPausedMeeting() async {
         let meter = MeetingModel(), live = MeetingModel()
         let input = AudioPortInfo(name: "test", rawType: "line", type: .line, uid: "one")
-        let choice = WiredSelection(device: input, profile: .duplex)
+        let choice = WiredSelection(device: input, profile: .duplex, gain: InputGain(device: 0.5, reductionDB: 12))
         meter.switchMode(.meter)
         meter.selectInput(.external)
         XCTAssertFalse(meter.inputConfirmed)
@@ -50,6 +50,7 @@ final class DevicePipelineTests: XCTestCase {
         XCTAssertEqual(live.wiredSelection, meter.wiredSelection)
         XCTAssertFalse(live.authorized)
         meter.selectProfile(.standard)
+        XCTAssertEqual(meter.inputGain, InputGain())
         XCTAssertFalse(meter.authorized)
         XCTAssertFalse(meter.inputConfirmed)
         XCTAssertEqual(live.inputProfile, .duplex)
@@ -60,10 +61,13 @@ final class DevicePipelineTests: XCTestCase {
         XCTAssertFalse(live.chooseWired(WiredSelection(device: other, profile: .measurement)))
         XCTAssertEqual(live.wiredSelection, choice)
         XCTAssertEqual(live.phase, .paused)
+        live.adjustWiredGain(InputGain())
+        XCTAssertEqual(live.inputGain, choice.gain)
         live.stop()
         live.selectInput(.microphone)
         XCTAssertNil(live.wiredSelection)
         XCTAssertEqual(live.inputProfile, .measurement)
+        XCTAssertEqual(live.inputGain, InputGain())
     }
 
     @MainActor func testProbeCancelledBeforeOpeningCannotAuthorizeOrResume() async {
@@ -145,6 +149,44 @@ final class DevicePipelineTests: XCTestCase {
         }
         do { _ = try await work.value; XCTFail("Cancelled work must stop") }
         catch is CancellationError {}
+    }
+
+    func testDigitalGainMutatesOnlyOwnedCopyAndRetainsRawClippingAcrossBuffers() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let original = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2))
+        original.frameLength = 2
+        let data = try XCTUnwrap(original.floatChannelData)
+        for i in 0..<2 { data[0][i] = 0.5; data[1][i] = -1 }
+        var detector = FullScaleDetector()
+        for pass in 0..<2 {
+            let copy = try XCTUnwrap(AudioBufferPool.detachedCopy(original))
+            let gain = InputGain(reductionDB: 20)
+            let result = try XCTUnwrap(AudioCapture.processWired(copy, gain: gain, detector: &detector))
+            XCTAssertEqual(result.risk, pass == 1)
+            XCTAssertEqual(result.peak, 0, accuracy: 0.001)
+            XCTAssertEqual(result.processedPeak, -20, accuracy: 0.001)
+            XCTAssertEqual(result.processedRMS, result.rms - 20, accuracy: 0.001)
+            XCTAssertEqual(AudioCapture.level(copy), result.processedRMS, accuracy: 0.001)
+            let output = try XCTUnwrap(copy.floatChannelData)
+            XCTAssertEqual(output[0][1], 0.05, accuracy: 0.00001)
+            XCTAssertEqual(output[1][0], -0.1, accuracy: 0.00001)
+            XCTAssertEqual(data[1][0], -1)
+        }
+    }
+
+    func testInterleavedIntegerGainPreservesChannelOrderAndDefaultSamples() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 2, interleaved: true))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3))
+        buffer.frameLength = 3
+        let data = try XCTUnwrap(buffer.int16ChannelData)[0]
+        for i in 0..<3 { data[2*i] = Int16.min; data[2*i+1] = 1000 }
+        var detector = FullScaleDetector()
+        let untouched = try XCTUnwrap(AudioCapture.processWired(buffer, gain: InputGain(), detector: &detector))
+        XCTAssertEqual(untouched.processedRMS, untouched.rms)
+        XCTAssertEqual(data[0], Int16.min)
+        let result = try XCTUnwrap(AudioCapture.processWired(buffer, gain: InputGain(reductionDB: 20), detector: &detector))
+        XCTAssertTrue(result.risk)
+        for i in 0..<3 { XCTAssertEqual(data[2*i], -3277); XCTAssertEqual(data[2*i+1], 100) }
     }
 
     func testPeakMeterDetectsNearFullScaleInEitherChannel() throws {

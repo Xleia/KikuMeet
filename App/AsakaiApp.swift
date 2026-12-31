@@ -1148,7 +1148,12 @@ struct DiagnosticsView: View {
                     LabeledContent("已处理输入", value: String(format: "%.1f s", metrics.inputSeconds))
                     LabeledContent("已送入识别器", value: String(format: "%.1f s", metrics.submittedSeconds))
                     LabeledContent("输入缓冲块", value: "\(metrics.buffers)")
-                    LabeledContent("RMS / 采样峰值", value: String(format: "%.0f / %.0f dBFS", metrics.rmsDB, metrics.peakDB))
+                    if let wired = metrics.wired {
+                        WiredMeterReadings(metrics: metrics, wired: wired)
+                        LabeledContent("软件衰减", value: "\(-wired.gain.reductionDB) dB")
+                    } else {
+                        LabeledContent("RMS / 采样峰值", value: String(format: "%.0f / %.0f dBFS", metrics.rmsDB, metrics.peakDB))
+                    }
                     LabeledContent("接近满幅的采样次数", value: "\(metrics.nearClipSamples)")
                     LabeledContent("最近连续低电平", value: String(format: "%.1f s", metrics.quietSeconds))
                     LabeledContent("临时结果回调", value: "\(events.volatileCallbacks)")
@@ -1161,7 +1166,7 @@ struct DiagnosticsView: View {
                     if model.pendingCount >= 8 { Text("正式译文正在排队；原日语已保留。").foregroundStyle(.orange).font(.caption) }
                     if metrics.quietSeconds >= 3 { Text("检测到持续低电平；检查接线、音量或是否存在真实静音。").foregroundStyle(.orange).font(.caption) }
                     if metrics.nearClipSamples > 0 { Text("曾采样到接近满幅的峰值；可能过载，适当降低输出音量。").foregroundStyle(.orange).font(.caption) }
-                    Text("音频数据为最近一次约 100 ms 间隔的采样汇总；峰值可能漏掉瞬时尖峰。识别回调只统计有效时间范围，定稿接纳包含修订；差值不等同于丢句，静音也会产生时间差。").font(.caption)
+                    Text("电平约每 100 ms 刷新。外接输入逐块统计近 10 秒峰值。识别回调只统计有效时间范围，定稿接纳包含修订；差值不等同于丢句，静音也会产生时间差。").font(.caption)
                 }
                 Section("定稿处理明细") {
                     let totals = model.transcript.events

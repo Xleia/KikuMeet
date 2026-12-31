@@ -99,24 +99,95 @@ struct MeterTool: View {
             }
             if meter.audio.metrics.sampledAt != nil {
                 ProgressView(value: max(0, min(1, (meter.audio.level + 80) / 80)))
-                Text("RMS \(meter.audio.level, specifier: "%.1f") dBFS · 峰值 \(meter.audio.metrics.peakDB, specifier: "%.1f") dBFS")
+                if let wired = meter.audio.metrics.wired {
+                    WiredMeterReadings(metrics: meter.audio.metrics, wired: wired)
+                    if meter.phase == .running {
+                        WiredGainControls(model: meter)
+                    }
+                } else {
+                    Text("RMS \(meter.audio.level, specifier: "%.1f") dBFS · 峰值 \(meter.audio.metrics.peakDB, specifier: "%.1f") dBFS")
+                }
                 if meter.audio.metrics.quietSeconds >= 3 {
                     Text("持续低电平，请检查接线和电脑音量。").foregroundStyle(.orange)
                 }
-                if meter.audio.metrics.peakDB >= -1 {
+                if meter.audio.metrics.wired == nil && meter.audio.metrics.peakDB >= -1 {
                     Text("峰值接近上限，请降低输出音量。").foregroundStyle(.orange)
                 }
                 if let choice = meter.wiredSelection, meter.audio.identity == choice.device.identity,
+                   meter.audio.metrics.wired?.gain == choice.gain,
                    meter.diagnostics.matched, meter.diagnostics.failure == nil, meter.errorMessage == nil {
                     Button("使用此设备作为会议音源") {
                         meter.stop()
                         if apply(choice) { dismiss() } else { handoffFailed = true }
                     }
-                    Text("先确认电平随电脑播放变化。将停止测试并带回所选设备和配置，开会时仍须授权。")
+                    Text("将停止测试并带回设备、配置和增益。开会时仍须授权。")
                         .font(.footnote).foregroundStyle(.secondary)
                     if handoffFailed { Text("会议当前无法更换音源。").foregroundStyle(.orange) }
                 }
             } else { Text("尚无采样数据").foregroundStyle(.secondary) }
+        }
+    }
+}
+
+struct WiredMeterReadings: View {
+    let metrics: AudioMetrics
+    let wired: WiredLevels
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("RMS / 峰值 · dBFS").font(.caption).foregroundStyle(.secondary)
+            LabeledContent("原始输入", value: pair(metrics.rmsDB, metrics.peakDB))
+            LabeledContent("处理后", value: pair(wired.processedRMS, wired.processedPeak))
+            LabeledContent("近 10 秒原始峰值", value: String(format: "%.1f dBFS", wired.recentPeak))
+        }.monospacedDigit()
+        if wired.fullScaleRisk {
+            Label("检测到连续满幅，可能已削波。请降低设备增益或电脑音量，软件衰减无法修复失真。", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.orange).font(.footnote)
+        } else if wired.recentPeak >= -1 {
+            Text("原始峰值接近上限，请降低设备增益或电脑音量。").foregroundStyle(.orange).font(.footnote)
+        } else {
+            Text("近 10 秒未检测到连续满幅").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+    private func pair(_ rms: Double, _ peak: Double) -> String {
+        String(format: "%.1f / %.1f", rms, peak)
+    }
+}
+
+private struct WiredGainControls: View {
+    @ObservedObject var model: MeetingModel
+    @State private var draft: Double?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if model.diagnostics.gainAdjustable, let actual = model.diagnostics.deviceGain, (0...1).contains(actual) {
+                let percent = draft ?? Double(actual) * 100
+                LabeledContent("设备输入增益", value: "\(Int(percent.rounded()))%")
+                Slider(value: Binding(get: { percent }, set: { draft = $0 }), in: 0...100, step: 1,
+                       onEditingChanged: { editing in
+                    guard !editing, let value = draft else { return }
+                    draft = nil
+                    model.adjustWiredGain(InputGain(device: Float(value / 100), reductionDB: model.inputGain.reductionDB))
+                }).accessibilityLabel("设备输入增益")
+                Text("松手后显示系统回读值。保持电脑音量不变，重放同一段声音比较原始峰值。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if let previous = model.peakBeforeGainChange {
+                    LabeledContent("上次调节前原始峰值", value: String(format: "%.1f dBFS", previous))
+                        .font(.footnote)
+                }
+            } else {
+                LabeledContent("设备输入增益", value: "当前输入不可调")
+                Text("若原始输入过载，请降低电脑音量或单独衰减采集线的信号。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            LabeledContent("软件衰减", value: "\(-model.inputGain.reductionDB) dB")
+            Slider(value: Binding(get: { Double(model.inputGain.reductionDB) }, set: { value in
+                model.adjustWiredGain(InputGain(device: model.inputGain.device, reductionDB: Int(value.rounded())))
+            }), in: 0...40, step: 1).accessibilityLabel("软件衰减")
+            Text("向右调低送入识别的音量，不改变耳机音量。先保持 0 dB，检查原始峰值。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -190,6 +261,10 @@ struct AudioDiagnosticSections: View {
             }
             LabeledContent("本次请求与实际类型、UID", value: info.requested == nil ? "未请求" : (info.matched ? "一致" : "不一致"))
             LabeledContent("路由等待", value: duration(info.routeMS))
+            if let gain = info.deviceGain {
+                LabeledContent("设备增益 · 系统回读", value: String(format: "%.0f%%", gain * 100))
+                LabeledContent("允许调节设备增益", value: info.gainAdjustable ? "是" : "否")
+            }
             if let failure = info.failure, failure != model.errorMessage {
                 Text(failure).foregroundStyle(.orange)
             }

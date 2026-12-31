@@ -17,11 +17,13 @@ import CoreMedia
     @Published private(set) var kind: InputKind = .microphone
     @Published private(set) var selectedDevice: AudioPortInfo?
     @Published private(set) var inputProfile: InputProfile = .measurement
+    @Published private(set) var inputGain = InputGain()
+    @Published private(set) var peakBeforeGainChange: Double?
     @Published private(set) var diagnostics = AudioDiagnostics()
     var inputConfirmed: Bool { kind == .microphone || selectedDevice?.identity?.kind == .external }
     var wiredSelection: WiredSelection? {
         guard kind == .external, let selectedDevice else { return nil }
-        return WiredSelection(device: selectedDevice, profile: inputProfile)
+        return WiredSelection(device: selectedDevice, profile: inputProfile, gain: inputGain)
     }
     @Published var authorized = false
     @Published var demoIndex = 1
@@ -126,6 +128,8 @@ import CoreMedia
     }
     private func resetSelection(profile: InputProfile) {
         inputProfile = profile
+        inputGain = InputGain()
+        peakBeforeGainChange = nil
         selectedDevice = nil
         authorized = false
         if mode == .meter {
@@ -143,11 +147,27 @@ import CoreMedia
         guard !busy, !inBackground, selection.device.identity?.kind == .external else { return false }
         kind = .external
         inputProfile = selection.profile
+        inputGain = selection.gain
+        peakBeforeGainChange = nil
         selectedDevice = selection.device
         authorized = false
         errorMessage = nil
         if mode == .meter { audio = AudioSnapshot() }
         return true
+    }
+
+    func adjustWiredGain(_ requested: InputGain) {
+        guard mode == .meter, phase == .running, authorized, !inBackground,
+              kind == .external, let id = runID, diagnostics.matched,
+              let expected = selectedDevice?.identity, audio.identity == expected,
+              diagnostics.requested == expected, requested != inputGain else { return }
+        do {
+            let accepted = try capture.adjustGain(requested)
+            if accepted.device != inputGain.device {
+                peakBeforeGainChange = audio.metrics.wired?.recentPeak
+            }
+            inputGain = accepted
+        } catch { captureFailed(id, error.localizedDescription) }
     }
 
     func probeInputs() {
@@ -333,7 +353,10 @@ import CoreMedia
             guard let self else { throw CancellationError() }
             guard !resuming || required != nil else { throw AppFailure("无法核验原音源，请结束后另开会议。") }
             guard chosenKind != .external || required?.kind == .external else { throw AudioInputIssue.unconfirmed }
-            if chosenMode == .meter { self.audio = AudioSnapshot() }
+            if chosenMode == .meter {
+                self.audio = AudioSnapshot()
+                self.peakBeforeGainChange = nil
+            }
             let snapshot = try await self.openCapture(id, chosenMode, chosenKind, fast, required)
             guard self.capture.isAccepting else { throw AppFailure("启动时音源已停止。") }
             return snapshot
@@ -446,7 +469,7 @@ import CoreMedia
             guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
         }
         guard self.runID == id, !Task.isCancelled else { throw CancellationError() }
-        return try await capture.start(kind: chosenKind, required: required, profile: inputProfile,
+        return try await capture.start(kind: chosenKind, required: required, profile: inputProfile, gain: inputGain,
             update: { [weak self] in self?.diagnostics = $0 }, target: format, input: inputs,
             onMetrics: { [weak self] metrics in
                 guard let self, self.runID == id, self.capture.isAccepting else { return }

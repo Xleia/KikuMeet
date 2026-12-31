@@ -92,7 +92,27 @@ final class AudioBufferPool: @unchecked Sendable {
 private struct OwnedBuffer: @unchecked Sendable { let value: AVAudioPCMBuffer }
 private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat? }
 
+private typealias GainControl = OSAllocatedUnfairLock<InputGain>
+
 @MainActor final class AudioCapture {
+    private var gainControl: GainControl?
+    private var wiredRule: RouteGuard?
+
+    func adjustGain(_ gain: InputGain) throws -> InputGain {
+        guard let run = audioRun, let control = gainControl, let rule = wiredRule,
+              isAccepting, Self.matches(rule) else { throw AudioInputIssue.missingSelection }
+        let previous = control.withLock { $0 }
+        let accepted: InputGain
+        if let value = gain.device, value != previous.device {
+            let actual = try run.setDeviceGain(value)
+            accepted = InputGain(device: actual, reductionDB: gain.reductionDB)
+        } else {
+            accepted = InputGain(device: previous.device, reductionDB: gain.reductionDB)
+        }
+        guard isAccepting, Self.matches(rule) else { throw AudioInputIssue.missingSelection }
+        control.withLock { $0 = accepted }
+        return accepted
+    }
     private var engine: AVAudioEngine?
     private var audioRun: AudioInputRun?
     private var tapInstalled = false
@@ -130,7 +150,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         }
     }
 
-    func start(kind: InputKind, required: InputIdentity?, profile: InputProfile,
+    func start(kind: InputKind, required: InputIdentity?, profile: InputProfile, gain: InputGain,
                update: @escaping @MainActor (AudioDiagnostics) -> Void, target: AVAudioFormat?,
                input: AsyncStream<AnalyzerInput>.Continuation?,
                onMetrics: @escaping @MainActor @Sendable (AudioMetrics) -> Void,
@@ -152,6 +172,16 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             try Task.checkCancellation()
             guard audioRun === run, localGate.isOpen(), Self.matches(rule) else {
                 throw AppFailure("启动前实际输入已改变，已取消采集。")
+            }
+            if kind == .external {
+                if let value = gain.device {
+                    let actual = try run.setDeviceGain(value)
+                    guard abs(actual - value) <= 0.01 else {
+                        throw AppFailure("设备增益与测试时不一致，请重新检测音源。")
+                    }
+                }
+                wiredRule = rule
+                gainControl = GainControl(initialState: gain)
             }
             let newEngine = AVAudioEngine(); engine = newEngine
             let node = newEngine.inputNode
@@ -182,6 +212,11 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             tapInstalled = true
             newEngine.prepare(); try newEngine.start()
             guard localGate.isOpen(), Self.matches(rule) else { throw AppFailure("启动时输入发生变化，已停止。") }
+            if kind == .external, let requested = gain.device {
+                guard session.isInputGainSettable, abs(session.inputGain - requested) <= 0.01 else {
+                    throw AppFailure("启动后设备增益发生变化，请重新测试音源。")
+                }
+            }
             // Only the visual meter can skip stale values. Never wait for SwiftUI
             // on the path that feeds the speech analyzer.
             let (levels, meter) = AsyncStream<AudioMetrics>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -191,7 +226,7 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                     onMetrics(value)
                 }
             }
-            worker = Self.consume(stream, pool: pool, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, meter: meter, fail: fail)
+            worker = Self.consume(stream, pool: pool, target: ConversionTarget(value: target), input: input, rule: rule, gate: localGate, control: gainControl, meter: meter, fail: fail)
             run.running()
             return AudioSnapshot(identity: rule.expected, input: device.label, rate: format.sampleRate, channels: Int(format.channelCount))
         } catch {
@@ -206,6 +241,8 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
         let draining = drain && gate?.beginDrain() == true
         if !draining { gate?.close() }
         gate = nil
+        wiredRule = nil
+        gainControl = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
         if tapInstalled { engine?.inputNode.removeTap(onBus: 0); tapInstalled = false }
         engine?.stop(); engine = nil
@@ -254,12 +291,15 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
             }
         }
     }
-    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, pool: AudioBufferPool, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, meter: AsyncStream<AudioMetrics>.Continuation, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
+    nonisolated private static func consume(_ stream: AsyncStream<OwnedBuffer>, pool: AudioBufferPool, target: ConversionTarget, input: AsyncStream<AnalyzerInput>.Continuation?, rule: RouteGuard, gate: CaptureGate, control: GainControl?, meter: AsyncStream<AudioMetrics>.Continuation, fail: @escaping @Sendable (String) -> Void) -> Task<Void, Never> {
         Task.detached(priority: .userInitiated) {
             defer { meter.finish() }
             var converter: AVAudioConverter?
             var lastMeter: TimeInterval = -1
             var metrics = AudioMetrics()
+            var detector = FullScaleDetector()
+            var window = PeakWindow()
+            var lastGain = InputGain()
             for await frame in stream {
                 guard !Task.isCancelled, gate.canConsume() else { break }
                 guard !gate.isOpen() || matches(rule) else { fail("音源发生变化，已停止。"); break }
@@ -267,12 +307,32 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
                 defer { pool.recycle(buffer) }
                 metrics.recordInput(frames: Int(buffer.frameLength), rate: buffer.format.sampleRate)
                 let now = ProcessInfo.processInfo.systemUptime
-                // Sample the level after the buffer is processed, not on the audio tap.
+                // Only mutate the worker's private copy, before conversion or recognition.
+                // Scan every wired block, even when the UI skips a refresh.
+                let publish = now - lastMeter >= 0.1
+                if let control {
+                    let current = control.withLock { $0 }
+                    if current.device != lastGain.device {
+                        detector = FullScaleDetector()
+                        window = PeakWindow()
+                    }
+                    lastGain = current
+                    guard let reading = processWired(buffer, gain: current, detector: &detector) else {
+                        fail("当前输入格式无法进行电平检测与调节。"); break
+                    }
+                    window.record(peak: reading.peak, risk: reading.risk, now: now)
+                    if publish {
+                        metrics.sample(rms: reading.rms, peak: reading.peak, uptime: now)
+                        metrics.wired = WiredLevels(gain: current, processedRMS: reading.processedRMS,
+                            processedPeak: reading.processedPeak, recentPeak: window.peakDB, fullScaleRisk: window.atRisk)
+                    }
+                } else if publish {
+                    let measurement = levels(buffer)
+                    metrics.sample(rms: measurement.rms, peak: measurement.peak, uptime: now)
+                }
                 defer {
-                    if gate.isOpen(), now - lastMeter >= 0.1 {
+                    if gate.isOpen(), publish {
                         lastMeter = now
-                        let measurement = levels(buffer)
-                        metrics.sample(rms: measurement.rms, peak: measurement.peak, uptime: now)
                         meter.yield(metrics)
                     }
                 }
@@ -325,27 +385,49 @@ private struct ConversionTarget: @unchecked Sendable { let value: AVAudioFormat?
     }
     nonisolated static func level(_ buffer: AVAudioPCMBuffer) -> Double { levels(buffer).rms }
     nonisolated static func levels(_ buffer: AVAudioPCMBuffer) -> (rms: Double, peak: Double) {
-        guard buffer.frameLength > 0 else { return (-80, -80) }
+        var detector = FullScaleDetector()
+        guard let result = processWired(buffer, gain: InputGain(), detector: &detector) else { return (-80, -80) }
+        return (result.rms, result.peak)
+    }
+
+    nonisolated static func processWired(_ buffer: AVAudioPCMBuffer, gain: InputGain, detector: inout FullScaleDetector)
+        -> (rms: Double, peak: Double, processedRMS: Double, processedPeak: Double, risk: Bool)? {
         let n = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
-        guard channels > 0 else { return (-80, -80) }
+        guard n > 0, channels > 0 else { return nil }
+        detector.prepare(channels: channels)
+        let scale = gain.scale
         let interleaved = buffer.format.isInterleaved
-        var sum = 0.0, peak = 0.0
-        // The tap normally provides float32. Account for both interleaved and planar PCM.
+        let floats = buffer.floatChannelData, shorts = buffer.int16ChannelData, ints = buffer.int32ChannelData
+        var sum = 0.0, peak = 0.0, outputSum = 0.0, outputPeak = 0.0
+        var risk = false
         for c in 0..<channels {
             let plane = interleaved ? 0 : c
             for i in 0..<n {
                 let index = interleaved ? i*channels+c : i
-                let x: Double
-                if let data = buffer.floatChannelData { x = Double(data[plane][index]) }
-                else if let data = buffer.int16ChannelData { x = Double(data[plane][index])/32768 }
-                else if let data = buffer.int32ChannelData { x = Double(data[plane][index])/2147483648 }
-                else { return (-80, -80) }
+                let x: Double, y: Double
+                if let data = floats {
+                    x = Double(data[plane][index])
+                    if scale < 1 { data[plane][index] = Float(x * scale) }
+                    y = Double(data[plane][index])
+                } else if let data = shorts {
+                    let value = Double(data[plane][index])
+                    x = value / 32768
+                    if scale < 1 { data[plane][index] = Int16((value * scale).rounded()) }
+                    y = Double(data[plane][index]) / 32768
+                } else if let data = ints {
+                    let value = Double(data[plane][index])
+                    x = value / 2147483648
+                    if scale < 1 { data[plane][index] = Int32((value * scale).rounded()) }
+                    y = Double(data[plane][index]) / 2147483648
+                } else { return nil }
+                if detector.observe(x, channel: c) { risk = true }
                 guard x.isFinite else { continue }
                 sum += x*x; peak = max(peak, abs(x))
+                outputSum += y*y; outputPeak = max(outputPeak, abs(y))
             }
         }
-        let rmsDB = max(-80, min(0, 20 * log10(max(sqrt(sum / Double(n*channels)), 0.0001))))
-        let peakDB = max(-80, min(0, 20 * log10(max(peak, 0.0001))))
-        return (rmsDB, peakDB)
+        func db(_ x: Double) -> Double { min(0, 20 * log10(max(x, 0.0001))) }
+        let count = Double(n * channels)
+        return (db(sqrt(sum / count)), db(peak), db(sqrt(outputSum / count)), db(outputPeak), risk)
     }
 }
