@@ -43,7 +43,7 @@
 | v0.4.3 (20) | [df8e84b](https://github.com/Xleia/KikuMeet/commit/df8e84b03bafc89067cd1e98d1a3c725b6704641) 已提交，[第 29 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52927190847) 通过。已覆盖安装，真机验收未通过 | 碎句、候选歧义、重译失败和转屏草稿丢失 |
 | v0.4.3 (21) | [e1b5375](https://github.com/Xleia/KikuMeet/commit/e1b5375c098702b9a5ae6e55655423243d7dacfc) 已提交，[第 32 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52936894144) 通过。未安装，待真机验收 | [定稿组句、术语候选、本机重译和编辑草稿](V043_DEVELOPMENT.md) |
 | v0.4.3 (22) | 独立分支 `fix/v0.4.3-wired-audio` 的 [2689605](https://github.com/Xleia/KikuMeet/commit/2689605d66190cbe5ce6b1d625b681d2d068ee51)，[第 33 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52980755510) 通过，真机已检测到有线输入并测得电平，保护与识别待测 | [有线输入诊断、手动选源和路由确认](V043_WIRED_AUDIO.md) |
-| v0.4.3 (23) | 独立分支待 full 和真机验收 | [外接输入增益、数字衰减、近 10 秒峰值与满幅检测](V043_WIRED_AUDIO.md) |
+| v0.4.3 (23) | 独立分支的 [24576dd](https://github.com/Xleia/KikuMeet/commit/24576dd154a0b89049238ff829f64719a42ae009)，[第 35 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52988547407) 通过，待真机验收 | [外接输入增益、数字衰减、近 10 秒峰值与满幅检测](V043_WIRED_AUDIO.md) |
 
 `main` 保持 v0.2.1。保留[原真机验收清单](V033_DEVICE_CHECKLIST.md)及[跨版本审查记录](V033_INTEGRATION_REVIEW.md)。
 

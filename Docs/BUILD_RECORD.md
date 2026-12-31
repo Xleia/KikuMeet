@@ -1,5 +1,20 @@
 # KikuMeet 构建及测试记录
 
+## 2027-01-01 · v0.4.3 (23) 外接输入增益
+
+分支 `fix/v0.4.3-wired-audio`，未合并 main。[第 34 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52988291830) 在工程校验停止。Windows 与 macOS 对 InputGain 和 ITGlossary 排序不同，生成器改为按文件名字符串排序并重新生成工程。[24576dd](https://github.com/Xleia/KikuMeet/commit/24576dd154a0b89049238ff829f64719a42ae009) 的[第 35 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52988547407/job/164065039940) 通过。
+
+| 范围 | 结果 |
+| --- | --- |
+| Windows 本地 | 工程与共享 Scheme、Python 24 项、变更格式和跨平台排序核对通过。未在本机运行 Swift 和 Xcode |
+| Actions | macos-26-intel，Xcode 26.6。Python 24 项，SwiftPM 105 项通过 |
+| iOS 模拟器 | 171 项通过，含核心测试。合成 PCM 覆盖跨块满幅、双声道、衰减前后读数、设备选择和增益隔离。Xcode 跳过未依赖的 AppIntents 元数据 |
+| iPhoneOS Release | [未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52988547407/artifacts/18339174117) 已核对提交、full、0.4.3 (23)、com.asakai.practice、iOS 26、arm64、CRC 和 SHA-256 |
+| 真机 | 构建完成时未检测到 USB iPhone，尚未安装。设备增益是否可调、调节前后信号、日语识别及拔线保护按[专项清单](V043_WIRED_AUDIO.md)验收 |
+
+- ZIP SHA-256 为 `1e399f5dff8a521d5910281fbb3b9d81d9fa8361153fe59d12c0a011a0e3b629`
+- IPA SHA-256 为 `b1e8adddb1af8c8058170b210c95ddbfeb885f561cddb624bd9e831a78263448`
+
 ## 2026-12-31 · v0.4.3 (22) 有线音频专项
 
 独立分支 `fix/v0.4.3-wired-audio` 的 [2689605](https://github.com/Xleia/KikuMeet/commit/2689605d66190cbe5ce6b1d625b681d2d068ee51) 在[第 33 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52980755510/job/164039063879) 通过。使用 macos-26-intel 和 Xcode 26.6。未合并 main。
