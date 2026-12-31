@@ -1,5 +1,19 @@
 # KikuMeet 构建及测试记录
 
+## 2026-12-31 · v0.4.3 (20)
+
+[develop 的 df8e84b](https://github.com/Xleia/KikuMeet/commit/df8e84b03bafc89067cd1e98d1a3c725b6704641) 在 [第 29 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52927190847/job/163861028488) 通过。运行器为 macos-26-intel，Xcode 26.6。
+
+| 范围 | 结果 |
+| --- | --- |
+| Windows 本地 | 工程及共享 Scheme、Python 24 项、补丁格式检查通过。本机未运行 Swift 或 Xcode |
+| Actions | 工程、打包检查和 Python 24 项通过。SwiftPM 核心 94 项通过，0 失败。新增 6 项覆盖候选隔离、连续纠错、重叠定稿和中文措辞 |
+| iOS 模拟器 | 148 项通过，0 失败，含共享测试。资源准备测试原有的 Swift 6 并发警告位于 DevicePipelineTests.swift 第 135 行 |
+| iPhoneOS Release | 本机回读[未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/52927190847/artifacts/18315425758)，核对提交、full 模式、版本 0.4.3 (20)、com.asakai.practice、最低 iOS 26.0、仅音频后台模式、arm64、CRC 及 ZIP 和 IPA 的 SHA-256 |
+| 真机 | 未安装。按[横竖屏清单](V043_DEVELOPMENT.md)复测铅笔入口、日语首选、漏句、纠错、中文自然度及导出。未合并 main |
+
+KikuMeet-v0.4.3.ipa 的 SHA-256 为 `a4e36e129060aea136efb1af49897477b7f205f3d081055703b4511f70dfab3a`。
+
 ## 2026-12-31 · v0.4.3 (19)
 
 [develop 的 ec92c41](https://github.com/Xleia/KikuMeet/commit/ec92c41ae4160aac7e3363532c238071aa0c5af1) 在 [第 28 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52915597748/job/163823244352) 通过。运行器为 macos-26-intel，Xcode 26.6。
