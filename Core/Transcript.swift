@@ -50,7 +50,7 @@ struct CaptionAssembler {
             } else {
                 ready.append(prior)
                 // Let Transcript adjudicate overlapping finals before any further joins.
-                if input.span.start < prior.span.end { return ready + [input] }
+                if prior.session == input.session, input.span.start < prior.span.end { return ready + [input] }
             }
         }
         if let end = text.last, "。！？!?".contains(end) || next.text.count >= 96 || next.parts.count >= 16 {
