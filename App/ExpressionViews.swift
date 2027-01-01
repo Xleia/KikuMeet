@@ -151,7 +151,7 @@ struct SpeakingPane: View {
                     Text(live.answering ? "补充想法（可选）" : "输入中文")
                         .font(.subheadline).padding(.leading, 5).foregroundStyle(.secondary).allowsHitTesting(false)
                 }
-                DraftEditor(text: Binding(get: { live.page.draft }, set: live.edit),
+                DraftEditor(text: $live.draft,
                             submitted: live.page.result?.input, composing: $composing)
             }.frame(height: typing ? 50 : 44)
             if typing {

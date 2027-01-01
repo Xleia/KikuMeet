@@ -33,7 +33,13 @@ import Combine
 
     init(services: ExpressionServices) { self.services = services }
 
-    var input: String { page.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    // The editor binds via the observed object's key path. Draft mutations and
+    // cancellation of invalidated requests must happen synchronously on MainActor.
+    var draft: String {
+        get { page.draft }
+        set { edit(newValue) }
+    }
+    var input: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     var answering: Bool { page.question != nil }
     var canSend: Bool { enabled && input.count <= 300 && (answering || !input.isEmpty) }
 

@@ -194,6 +194,37 @@ final class LiveConversationTests: XCTestCase {
         XCTAssertTrue(conversation.page.result?.version.local == true)
     }
 
+    @MainActor func testDraftBindingInvalidatesAnAlreadyRunningAnswer() async throws {
+        let log = RequestLog()
+        let conversation = LiveConversation(services: .init(live: { _, _, _ in
+            let options = await log.options()
+            // The underlying client returns the old response even after cancellation.
+            try? await Task.sleep(for: .seconds(4))
+            return options
+        }))
+        let rows = sampleTranscript()
+        conversation.resume()
+        conversation.setGrants(speech: true, captions: false)
+        conversation.draft = "原来的发言"
+        conversation.quote(rows.segments[2], in: rows)
+        let request = try XCTUnwrap(conversation.generate(config: .init(enabled: true), speed: .balanced, custom: []))
+        for _ in 0..<200 {
+            if await log.choices == 1 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let started = await log.choices
+        XCTAssertEqual(started, 1)
+        conversation.draft = "我还需要核对"
+        XCTAssertFalse(conversation.working)
+        await request.value
+        XCTAssertEqual(conversation.page.draft, "我还需要核对")
+        XCTAssertFalse(conversation.page.showingOptions)
+        XCTAssertTrue(conversation.page.options.isEmpty)
+        XCTAssertTrue(conversation.history.isEmpty)
+        conversation.closeQuestion()
+        XCTAssertEqual(conversation.draft, "原来的发言")
+    }
+
     @MainActor func testSwitchQuestionPauseAndMeetingBoundaryRejectLateResults() async {
         let conversation = LiveConversation(services: .init(translate: { _ in "古い回答です。" }, backTranslate: { _ in "" }))
         let rows = sampleTranscript()
