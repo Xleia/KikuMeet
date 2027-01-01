@@ -1,5 +1,22 @@
 # KikuMeet 构建及测试记录
 
+## 2027-01-01 · v0.5.0 (24) 实时沟通重构
+
+分支 `develop`，未合并 main。仅使用合成数据和测试替身，未连接真实 AI 业务服务，未签名或安装。
+
+| 验证范围 | 实际结果 |
+| --- | --- |
+| Windows 本地 | 工程与共享 Scheme、Swift 文件引用、Info.plist、Python 25 项和变更格式通过。未在 Windows 运行 Swift 或 Xcode |
+| [第 36 次 full](https://github.com/Xleia/KikuMeet/actions/runs/53126718489) | [18130a6](https://github.com/Xleia/KikuMeet/commit/18130a61c2fe75ec7f56debf688cf0f7e7f13ccc) 通过，SwiftPM 111 项，模拟器 180 项。发现草稿写入绑定并发警告，此包已由第 37 次替代 |
+| [第 37 次 full](https://github.com/Xleia/KikuMeet/actions/runs/53128180769/job/164518453375) | [5522a0c](https://github.com/Xleia/KikuMeet/commit/5522a0cd26a11e7ef38ebb1979b9592279a0814c) 通过，macos-26-intel，Xcode 26.6。Python 25 项，SwiftPM 111 项，0 失败 |
+| iOS 模拟器 | 第 37 次共 181 项通过，包含共享核心测试。新增的手输草稿拒绝迟到候选测试通过。草稿并发警告消失。Xcode 跳过未依赖的 AppIntents 元数据提取 |
+| iPhoneOS Release | [第 37 次未签名产物](https://github.com/Xleia/KikuMeet/actions/runs/53128180769/artifacts/18397177407) 已回读核对 full、提交、0.5.0 (24)、com.asakai.practice、iOS 26、arm64、无后台音频、ZIP 结构、CRC 和两层 SHA-256 |
+| 真机 | 未安装，未测试。横竖屏实显、真实日语识别、外接音频、离线资源、真实 AI 响应、会后存档和导出按[新版清单](V050_DEVELOPMENT.md)验收。30 分钟长测暂缓 |
+
+- 验收候选包位于 `out/v0.5.0-build24-37/KikuMeet-v0.5.0.ipa`，仅保存在本机，未提交二进制文件。
+- ZIP SHA-256 为 `c58ca500decd7f231eacc2266ff9352383406fe371e33138e2504198a2496750`
+- IPA SHA-256 为 `e62f6f7eb2e04f31c78f47ef0a71e7373969709759e0aa6efada643222e952c3`
+
 ## 2027-01-01 · v0.4.3 (23) 外接输入增益
 
 分支 `fix/v0.4.3-wired-audio`，未合并 main。[第 34 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52988291830) 在工程校验停止。Windows 与 macOS 对 InputGain 和 ITGlossary 排序不同，生成器改为按文件名字符串排序并重新生成工程。[24576dd](https://github.com/Xleia/KikuMeet/commit/24576dd154a0b89049238ff829f64719a42ae009) 的[第 35 次 full](https://github.com/Xleia/KikuMeet/actions/runs/52988547407/job/164065039940) 通过。
