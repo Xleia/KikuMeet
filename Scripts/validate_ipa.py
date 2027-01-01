@@ -47,7 +47,7 @@ def verify_ipa(path,bundle):
         if not isinstance(version, str):
             raise ValueError('invalid KikuMeet version')
         continuous = (re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
-                      and tuple(map(int, version.split('.'))) >= (0, 3, 2))
+                      and (0, 3, 2) <= tuple(map(int, version.split('.'))) < (0, 5, 0))
         if p.get('UIBackgroundModes', []) != (['audio'] if continuous else []):
             raise ValueError('unexpected background modes for this release')
         if p.get('UIRequiredDeviceCapabilities') and 'arm64' not in p['UIRequiredDeviceCapabilities']: print('Note: optional capabilities key present')

@@ -18,7 +18,11 @@ struct ExpressionSettings: View {
     }
     init(writer: ExpressionModel) {
         self.writer = writer
-        _config = State(initialValue: writer.config)
+        var current = writer.config
+        let name = current.model(writer.speed)
+        if writer.speed == .fast { current.fast = name }
+        if writer.speed == .quality { current.quality = name }
+        _config = State(initialValue: current)
     }
     private var storedSite: Bool {
         guard let original = try? RelayAddress(writer.config.endpoint) else { return false }
@@ -29,8 +33,8 @@ struct ExpressionSettings: View {
         let site = (try? RelayAddress(config.endpoint).base.absoluteString) ?? "尚未填写有效的 HTTPS 服务地址"
         switch action {
         case .save:
-            return "服务地址 \(site)\n生成时会发送主动输入、改写原文、已启用的偏好及匹配术语。汇报、问题和整场摘要需单独确认，本场背景、定稿上下文及自动回答另行授权。不会发送音频。"
-        case .test: return "向 \(site) 发送凭证和一条合成测试短句。使用当前所选档位，可能产生费用。"
+            return "服务地址 \(site)\n保存配置不会发送会议数据。每场单独授权发言或字幕增强，摘要另行确认。只发送必要文字，不发送音频。"
+        case .test: return "向 \(site) 发送凭证和一条合成测试短句。使用当前模型，可能产生费用。"
         default: return "使用密钥向 \(site) 请求模型列表，不含会议数据。"
         }
     }
@@ -57,15 +61,15 @@ struct ExpressionSettings: View {
                 Text("填写服务商提供的 HTTPS 根地址，包含版本路径。密钥仅存本机钥匙串。日语生成和会议整理共用此设置，发送会议定稿前会单独确认。")
             }
             Section {
-                modelField("极速", value: $config.fast)
-                modelField("均衡", value: $config.balanced)
-                modelField("高质量", value: $config.quality)
-            } header: { Text("模型分配 · 当前\(writer.speed.rawValue)") } footer: {
-                Text("均衡为默认模型，其他档位留空时沿用。获取列表失败时可直接手填模型名。")
+                switch writer.speed {
+                case .balanced: modelField("模型", value: $config.balanced)
+                case .fast: modelField("模型", value: $config.fast)
+                case .quality: modelField("模型", value: $config.quality)
+                }
+            } header: { Text("会议使用的模型") } footer: {
+                Text("字幕增强、发言和会议整理共用此模型。获取列表失败时可直接手填。")
             }
-            Section("异常处理") {
-                Stepper("超时 \(config.timeout) 秒", value: $config.timeout, in: 2...60)
-                Toggle("AI 失败时回退到本地中译日", isOn: $config.fallback)
+            Section("本地翻译") {
                 LabeledContent("中文 → 日语", value: installed.map { $0 ? "已安装" : "未就绪" } ?? "检查中")
                 Button("准备本地翻译资源") { checkingReverse = true }
             }
@@ -144,9 +148,10 @@ struct ExpressionSettings: View {
             let key = supplied.isEmpty ? try RelayKey.read(for: address) : supplied
             guard key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw ExpressionFailure.credential }
             if selected == .save {
-                guard !config.enabled || !config.model(.balanced).isEmpty else { throw ExpressionFailure.model }
+                guard !config.enabled || !config.model(writer.speed).isEmpty else { throw ExpressionFailure.model }
                 if !supplied.isEmpty { try RelayKey.save(key, for: address) }
                 var value = config
+                if value.balanced.isEmpty { value.balanced = config.model(writer.speed) }
                 value.endpoint = address.base.absoluteString
                 writer.apply(value)
                 dismiss()

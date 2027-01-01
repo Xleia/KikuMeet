@@ -13,6 +13,12 @@ import CoreMedia
     }
     let assistant: MeetingAssistant
     let writer: ExpressionModel
+    let conversation: LiveConversation
+    private let services: ExpressionServices
+    private let defaults: UserDefaults
+    private var enhancements: [WorkToken: Task<Void,Never>] = [:]
+    @Published private(set) var aiNotice: String?
+    var glossary: [GlossaryEntry] { ITGlossary.decode(defaults.data(forKey: "v022.customGlossary") ?? Data()) }
     @Published private(set) var mode: Mode = .live
     @Published private(set) var kind: InputKind = .microphone
     @Published private(set) var selectedDevice: AudioPortInfo?
@@ -27,24 +33,19 @@ import CoreMedia
     }
     @Published var authorized = false
     @Published var demoIndex = 1
-    @Published var useModel = true
     @Published var fastCaptions = true
-    @Published var terminology = false
-    @Published var quickChinese = false
+    @Published var terminology = true
+    @Published var quickChinese = true
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var meetingStartedAt: Date?
     @Published private(set) var meetingID = UUID()
     @Published private(set) var timeline = MeetingTimeline()
-    @Published private(set) var backgroundCapture = false
     private var inBackground = false
     @Published private(set) var audio = AudioSnapshot()
     // Notify before in-place mutations without publishing a second copy of
     // the entire transcript and its ID index on every recognition event.
     private(set) var transcript: Transcript
-    @Published private(set) var replies: [Reply] = []
-    @Published private(set) var replyPin = ReplyPin()
     @Published private(set) var previewTranslation = PreviewTranslation()
-    @Published private(set) var replySource = "固定句库"
     @Published private(set) var speechStatus: ResourceStatus = .unchecked
     @Published private(set) var translationStatus: ResourceStatus = .unchecked
     @Published private(set) var modelStatus: ResourceStatus = .unchecked
@@ -52,7 +53,6 @@ import CoreMedia
     @Published private(set) var errorMessage: String?
     @Published private(set) var translationError: String?
     @Published private(set) var translationResourceError: String?
-    @Published private(set) var generationError: String?
     @Published private(set) var translationMS: Double?
     @Published private(set) var translationLatency = LatencyWindow()
     @Published private(set) var translationWait = LatencyWindow()
@@ -66,7 +66,6 @@ import CoreMedia
         if inFlightCount != translationWork.inFlight.count { inFlightCount = translationWork.inFlight.count }
     }
     private var enqueuedAt: [WorkToken: TimeInterval] = [:]
-    @Published private(set) var generationMS: Double?
     @Published private(set) var preparingTranslation = false
     @Published private(set) var checkingResources = false
 
@@ -77,7 +76,6 @@ import CoreMedia
     private var fragmentTimer: Task<Void, Never>?
     var rawFinalCount: Int { assembler.callbacks }
     @Published var correction: CaptionDraft?
-    @Published var historyCorrection: CaptionDraft?
     private let uptime: () -> TimeInterval
     private var previousMetrics = AudioMetrics()
     private var analyzer: SpeechAnalyzer?
@@ -89,24 +87,30 @@ import CoreMedia
     private var drainTimeout: Task<Void, Never>?
     private var tailWorker: Task<Void, Never>?
     private var drainingAt: TimeInterval?
-    private var generationTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var translations: [WorkToken: Task<Void, Never>] = [:]
     private var resourceTask: Task<Void, Never>?
     private var resourceID: UUID?
     private var translationPrepID: UUID?
 
-    init(transcript: Transcript = Transcript(), uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    init(transcript: Transcript = Transcript(), initialInput: InputKind = .microphone, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          defaults: UserDefaults = .standard, services: ExpressionServices = ExpressionServices(),
          translator: any TextTranslationService = AppleTranslation()) {
         self.translator = translator
+        self.services = services
+        self.defaults = defaults
+        let conversation = LiveConversation(services: services)
+        self.conversation = conversation
         let assistant = MeetingAssistant(services: services, defaults: defaults)
         self.assistant = assistant
-        writer = ExpressionModel(services: services, defaults: defaults) { [weak assistant] in
+        writer = ExpressionModel(services: services, defaults: defaults) { [weak assistant, weak conversation] in
+            conversation?.setGrants(speech: false, captions: false)
             assistant?.revoke()
         }
         self.uptime = uptime
         self.transcript = transcript
+        self.kind = initialInput
+        conversation.cancelEnhancements = { [weak self] in self?.cancelEnhancements() }
     }
 
     var canStart: Bool { !busy && speechStatus.isReady && inputConfirmed }
@@ -116,10 +120,6 @@ import CoreMedia
     var status: String {
         if phase == .idle && meetingStartedAt != nil { return "已结束" }
         return phase.rawValue
-    }
-    func setBackgroundCapture(_ enabled: Bool) {
-        guard !inBackground, mode == .live, phase == .running || phase == .paused else { return }
-        backgroundCapture = enabled
     }
     func selectInput(_ newKind: InputKind) {
         guard !busy, kind != newKind else { return }
@@ -203,15 +203,6 @@ import CoreMedia
         return "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
     }
     var demo: DemoLine { DemoLine.lines[demoIndex % DemoLine.lines.count] }
-    var currentReply: ReplySnapshot? {
-        guard let row = transcript.segments.last else { return nil }
-        return ReplySnapshot(row: row, replies: replies, source: replySource)
-    }
-    var visibleReply: ReplySnapshot? { replyPin.visible(current: currentReply) }
-    func toggleReplyPin() {
-        if replyPin.snapshot != nil { replyPin.clear() }
-        else if let currentReply { replyPin.pin(currentReply) }
-    }
     func switchMode(_ newMode: Mode) {
         guard !busy else { return }
         clear(); mode = newMode; authorized = false; errorMessage = nil
@@ -343,13 +334,19 @@ import CoreMedia
         preparingTranslation = false
         translationStatus = .unavailable("准备已取消，请重新检查")
     }
-    func start() { openDevice(resuming: false) }
+    func start(speech: Bool = false, captions: Bool = false) {
+        let revision = writer.serviceRevision
+        openDevice(resuming: false, onStart: { [weak self] in
+            guard let self, self.writer.serviceRevision == revision, self.writer.config.enabled else { return }
+            self.conversation.setGrants(speech: speech, captions: captions)
+        })
+    }
     func resume() { openDevice(resuming: true) }
 
-    private func openDevice(resuming: Bool) {
+    private func openDevice(resuming: Bool, onStart: (@MainActor () -> Void)? = nil) {
         let chosenMode = mode, chosenKind = kind, fast = fastCaptions
         let required = resuming ? audio.identity : selectedDevice?.identity
-        launch(resuming: resuming) { [weak self] id in
+        launch(resuming: resuming, onStart: onStart) { [weak self] id in
             guard let self else { throw CancellationError() }
             guard !resuming || required != nil else { throw AppFailure("无法核验原音源，请结束后另开会议。") }
             guard chosenKind != .external || required?.kind == .external else { throw AudioInputIssue.unconfirmed }
@@ -375,7 +372,7 @@ import CoreMedia
 
     // Commit a new meeting or a resumed audio run only after the input opens.
     @discardableResult
-    private func launch(resuming: Bool, using open: @escaping OpenInput) -> Task<Void, Never>? {
+    private func launch(resuming: Bool, onStart: (@MainActor () -> Void)? = nil, using open: @escaping OpenInput) -> Task<Void, Never>? {
         guard !inBackground else { return nil }
         if resuming {
             guard phase == .paused, mode == .live else { return nil }
@@ -410,6 +407,10 @@ import CoreMedia
                 self.audio = snapshot
                 self.timeline.start(at: self.uptime())
                 self.phase = .running
+                if live {
+                    self.conversation.resume()
+                    onStart?()
+                }
                 self.startTask = nil
             } catch {
                 guard self.runID == id else { return }
@@ -496,8 +497,9 @@ import CoreMedia
         guard assembler.pending != nil else { return }
         cancelPreview()
         let id = event.session
+        let delay = CaptionAssembler.holdMS(for: assembler.pending?.text ?? "")
         fragmentTimer = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             guard !Task.isCancelled, self?.runID == id else { return }
             self?.flushFragments(automatic: true)
         }
@@ -513,16 +515,17 @@ import CoreMedia
         objectWillChange.send()
         let change = transcript.ingest(event, elapsed: callbackTime)
         if let token = change.translation {
-            if change.invalidatesWork {
-                replyPin.reconcile(transcript)
-                cancelRetiredTranslations()
+            if change.invalidatesWork { cancelRetiredTranslations() }
+            var current = token
+            if terminology, let row = transcript.row(for: token), !row.userConfirmed,
+               let replacement = LiveCorrection.replacement(for: row.japanese,
+                    context: LockedQuestion(row, in: transcript).prior.joined(separator: " "), custom: glossary),
+               let revised = transcript.autoCorrect(row, to: replacement) {
+                current = revised
             }
-            assistant.received(transcript, allowAutomatic: automatic && !inBackground && drainingAt == nil)
-            translate(token)
-            if change.latestChanged, let latest = transcript.segments.last {
-                if drainingAt == nil { updateReplies(latest) }
-                else { replies = ReplyPolicy.fallback(for: latest.japanese); replySource = "固定句库" }
-            }
+            conversation.reconcile(transcript)
+            translate(current)
+            if automatic { enhance(current) }
         }
         syncPreview()
     }
@@ -568,6 +571,7 @@ import CoreMedia
     }
     private func cancelRetiredTranslations() {
         let snapshot = transcript
+        for (key, task) in enhancements where !snapshot.matches(key) { task.cancel(); enhancements[key] = nil }
         translationWork.discardPending(keeping: { snapshot.matches($0) })
         enqueuedAt = enqueuedAt.filter { snapshot.matches($0.key) }
         for (key, task) in translations where !snapshot.matches(key) {
@@ -630,7 +634,7 @@ import CoreMedia
         guard mode == .live, phase != .preparing, phase != .stopping, !preparingTranslation, !checkingResources else { return }
         objectWillChange.send()
         if phase == .idle { transcript.resumeTextWork() }
-        if let token = transcript.retry(row.id) { translate(token) }
+        if let token = transcript.retry(row.id) { translate(token); enhance(token) }
     }
 
     var canCorrect: Bool {
@@ -644,39 +648,43 @@ import CoreMedia
         if phase == .idle { transcript.resumeTextWork() }
         guard let token = transcript.correct(row, to: text) else { return false }
         cancelRetiredTranslations()
-        replyPin.reconcile(transcript)
-        generationTask?.cancel()
-        assistant.invalidateAnswer()
-        assistant.received(transcript, allowAutomatic: false)
-        if let last = transcript.segments.last {
-            replies = ReplyPolicy.fallback(for: last.japanese)
-            replySource = "固定句库"
-        }
+        conversation.reconcile(transcript)
         translate(token)
+        enhance(token)
         return true
     }
-    private func updateReplies(_ row: Segment) {
-        generationTask?.cancel(); generationTask = nil; generationError = nil; generationMS = nil
-        replies = ReplyPolicy.fallback(for: row.japanese); replySource = "固定句库"
-        guard !replies.isEmpty, useModel, let source = transcript.latestSource else { return }
-        modelStatus = AppleReplies.status
-        guard modelStatus.isReady else { return }
-        let previous = transcript.segments.dropLast().suffix(3).map(\.japanese)
-        let text = row.japanese
-        generationTask = Task { [weak self] in
-            guard let self else { return }
-            self.modelStatus = AppleReplies.status
-            let started = ProcessInfo.processInfo.systemUptime
+
+    private func cancelEnhancements() {
+        for task in enhancements.values { task.cancel() }
+        enhancements.removeAll()
+        aiNotice = nil
+    }
+
+    /// Do not let a slow relay block the device FIFO. Drop enhancement work under load,
+    /// never the original caption. Only a still-authorized revision may replace local text.
+    private func enhance(_ token: WorkToken) {
+        guard phase == .running, !inBackground, drainingAt == nil, conversation.enabled, conversation.captionsAllowed,
+              writer.config.enabled, let row = transcript.row(for: token), row.recognitionConflict == nil else { return }
+        guard enhancements.count < 2 else { aiNotice = "AI 忙碌，当前字幕使用本地翻译"; return }
+        let snapshot = LockedQuestion(row, in: transcript)
+        let context = LiveRequest.context(input: row.japanese, prior: Array(snapshot.prior.suffix(2)), custom: glossary)
+        let request = LiveRequest(purpose: .translation, text: row.japanese, context: context)
+        let settings = writer.config, revision = writer.serviceRevision, tier = writer.speed
+        enhancements[token] = Task { [weak self, services] in
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self?.enhancements[token] = nil } }
             do {
-                let output = try await AppleReplies.generate(question: text, previous: previous)
-                guard !Task.isCancelled, self.capture.isAccepting, self.transcript.latestSource == source else { return }
-                self.generationMS = (ProcessInfo.processInfo.systemUptime-started)*1000
-                guard let accepted = ReplyPolicy.validated(output, for: text) else { self.generationError = "模型输出未通过校验，保留固定句库。"; return }
-                self.replies = accepted; self.replySource = "设备模型选句（已校验）"
+                let text = try await services.live(request, settings, tier)
+                let output = try request.checkedTranslation(text)
+                guard let self, !Task.isCancelled, self.phase == .running, !self.inBackground,
+                      self.writer.serviceRevision == revision, self.conversation.captionsAllowed,
+                      let valid = self.transcript.row(for: token),
+                      LockedQuestion(valid, in: self.transcript) == snapshot else { return }
+                self.objectWillChange.send()
+                if self.transcript.enhance(token, chinese: output) { self.aiNotice = nil }
             } catch {
-                guard !Task.isCancelled, self.capture.isAccepting, self.transcript.latestSource == source else { return }
-                self.generationMS = (ProcessInfo.processInfo.systemUptime-started)*1000
-                self.generationError = "模型不可用或失败，固定句库仍可用：\(error.localizedDescription)"
+                guard !Task.isCancelled, let self, self.transcript.matches(token) else { return }
+                self.aiNotice = "AI 暂不可用，已保留本地字幕"
             }
         }
     }
@@ -686,7 +694,7 @@ import CoreMedia
         transcript.stop()
         translationWork.clearPending(); enqueuedAt.removeAll(); publishQueueCounts()
         for task in translations.values { task.cancel() }
-        generationTask?.cancel(); generationTask = nil
+        cancelEnhancements()
     }
     // Stop the tap synchronously. Keep only this run's result consumer alive until
     // both the analyzer and the results sequence have completed, or time out.
@@ -708,11 +716,12 @@ import CoreMedia
     func startDrain(_ id: UUID, pausing: Bool, timeout: Duration = .seconds(4),
                     finish: @escaping @MainActor () async throws -> Void) {
         guard runID == id, phase == .running else { return }
+        conversation.suspend(revoke: !pausing)
         drainingAt = uptime()
         authorized = false
         phase = pausing ? .pausing : .stopping
         cancelPreview()
-        generationTask?.cancel()
+        cancelEnhancements()
         drainTimeout = Task { [weak self] in
             do { try await Task.sleep(for: timeout) } catch { return }
             self?.finishDrain(id, warning: "收尾超时，末句可能未定稿。")
@@ -746,13 +755,14 @@ import CoreMedia
 
     func pause(reason: String? = nil) {
         guard phase == .running, mode == .live else { return }
+        conversation.suspend(revoke: false)
         if reason == nil && drainInput(pausing: true) { return }
         flushFragments()
         timeline.pause(at: uptime(), reason: reason, transcript: transcript, preview: previewTranslation)
         errorMessage = reason
         transcript.pauseRecognition()
         cancelPreview()
-        generationTask?.cancel(); generationTask = nil
+        cancelEnhancements()
         // Final local translations may finish. Their tokens remain tied to this meeting.
         releaseInput(keepingMeeting: true)
     }
@@ -777,7 +787,7 @@ import CoreMedia
     func stop(reason: String? = nil) {
         errorMessage = reason
         timeline.freeze(at: uptime())
-        backgroundCapture = false
+        conversation.suspend(revoke: true)
         cancelResourceCheck()
         cancelTranslationPreparation()
         writer.suspend()
@@ -828,14 +838,14 @@ import CoreMedia
     private func resetMeeting(liveID: UUID? = nil) {
         objectWillChange.send()
         assembler = CaptionAssembler()
-        correction = nil; historyCorrection = nil
+        correction = nil
         if let liveID { _ = transcript.begin(liveID) } else { transcript.clear() }
         writer.reset()
-        replyPin.clear(); replies = []; replySource = "固定句库"
+        conversation.reset()
         meetingStartedAt = liveID == nil ? nil : Date()
         timeline = MeetingTimeline(); previousMetrics = AudioMetrics(); meetingID = liveID ?? UUID()
         audio = AudioSnapshot(); translationLatency = LatencyWindow(); translationWait = LatencyWindow()
-        translationMS = nil; generationMS = nil; translationError = nil; generationError = nil
+        translationMS = nil; translationError = nil
     }
     func foreground() { inBackground = false }
 
@@ -843,7 +853,7 @@ import CoreMedia
         inBackground = true
         writer.suspend()
         assistant.revoke(keepingAnswer: true)
-        if phase == .running && mode == .live && backgroundCapture { return }
+        conversation.suspend(revoke: true)
         interrupt(reason: "应用已进入后台，采集已关闭。")
         if phase == .idle && !translationWork.isEmpty { stopTextWork() }
         cancelResourceCheck()

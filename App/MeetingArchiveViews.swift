@@ -138,15 +138,6 @@ struct MeetingArchiveView: View {
                     }
                 }
                 results
-                if !loading && !loadFailed && !records.isEmpty && query.isEmpty && !filterDay {
-                    Section {
-                    Button("删除全部已保存会议", role: .destructive) {
-                            confirmation = Removal(ids: records.map(\.id), title: "删除全部 \(records.count) 场已保存会议？")
-                        }
-                    } footer: {
-                        Text("删除或卸载后无法从本应用恢复。已导出的副本需另行删除。")
-                    }
-                }
             }
             .navigationTitle("已保存的会议").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
@@ -157,7 +148,7 @@ struct MeetingArchiveView: View {
             }
             .disabled(deleting)
             .alert(item: $confirmation) { item in
-                Alert(title: Text(item.title), message: Text("删除后无法恢复，不影响当前会议的临时字幕。"),
+                Alert(title: Text(item.title), message: Text("删除后无法恢复，不影响本场临时字幕和已导出的文件。"),
                       primaryButton: .destructive(Text("确认删除")) { remove(item.ids) },
                       secondaryButton: .cancel(Text("取消")))
             }
@@ -180,7 +171,7 @@ struct MeetingArchiveView: View {
         } else if records.isEmpty {
             if query.isEmpty && !filterDay {
                 ContentUnavailableView("还没有已保存的会议", systemImage: "lock.doc",
-                                       description: Text("会议结束后选择「保存本场」，确认后才会出现在这里。"))
+                                       description: Text("会议结束后选择「保存会议」，确认后才会出现在这里。"))
             } else {
                 ContentUnavailableView("没有匹配的会议", systemImage: "magnifyingglass",
                                        description: Text("试试其他日期、标题或字幕关键词。"))

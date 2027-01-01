@@ -74,279 +74,203 @@ struct ReadingSizeIcon: View {
     }
 }
 
-struct ExpressionPanel: View {
+struct SpeakingPane: View {
+    @ObservedObject var live: LiveConversation
     @ObservedObject var writer: ExpressionModel
-    let context: () -> GenerationContext
+    let wide: Bool
     let typing: Bool
-    let sideBySide: Bool
-    @Binding var expanded: Bool
-    @Binding var reading: Bool
-    let openSettings: () -> Void
-    let openPhrases: () -> Void
-    @State private var history = false
+    @AppStorage("v022.customGlossary") private var glossary = Data()
     @State private var composing = false
-    @State private var confirmFavorite: ExpressionRecord?
-    @AppStorage("expression.back") private var autoTranslate = false
+    @State private var fullQuote = false
+    @State private var scroll = ScrollPosition(edge: .top)
 
     private func hideKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
-    private func icon(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 44,height: 44).contentShape(Rectangle()) }
-            .accessibilityLabel(label)
+
+    private func generate(rewrite: Bool = false) {
+        guard !composing else { return }
+        hideKeyboard()
+        live.generate(config: writer.config, speed: writer.speed, custom: ITGlossary.decode(glossary), rewrite: rewrite)
     }
-    private var readingSizeButton: some View {
-        Button { expanded.toggle() } label: {
-            ReadingSizeIcon(sideBySide: sideBySide, expanded: expanded)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(expanded ? "恢复分区" : "放大照读")
+
+    private func icon(_ name: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(label).foregroundStyle(accent)
     }
+
     private var title: some View {
-        HStack(spacing: 0) {
-            Label("我想说",systemImage: "square.and.pencil").font(.headline).lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
-            icon("clock.arrow.circlepath","生成历史及收藏") { history = true }
-            readingSizeButton
-            icon("viewfinder","全屏照读") { reading = true }.disabled(writer.current == nil || writer.working)
-        }
-    }
-    private var options: some View {
-        HStack(spacing: 5) {
-            Menu {
-                Picker("表达方式",selection: $writer.style) {
-                    ForEach(SpeechStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-            } label: { Text(writer.style.rawValue); Image(systemName:"chevron.down").imageScale(.small) }
-            Menu {
-                Picker("速度",selection: $writer.speed) {
-                    ForEach(ExpressionSpeed.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-            } label: { Text(writer.speed.rawValue); Image(systemName:"chevron.down").imageScale(.small) }
-            Spacer(minLength: 0)
-            if let version = writer.current?.version {
-                let source = version.local ? "本地翻译" : "AI 生成"
-                Text(writer.showOld ? "上一条" : source + String(format:" · %.1f 秒",version.seconds))
-                    .foregroundStyle(.secondary).font(.caption)
+        HStack(spacing: 2) {
+            if live.browsing {
+                Text("本场发言").font(.headline)
+                Spacer()
+                icon("xmark", "关闭发言历史") { live.browsing = false }
             } else {
-                Button(writer.config.enabled ? "AI 服务" : "本地模式", action: openSettings)
+                if !live.expanded && !live.page.options.isEmpty && !live.page.showingOptions {
+                    icon("chevron.left", "返回候选回答") { hideKeyboard(); live.showOptions() }
+                }
+                Text(live.answering ? "正在回答" : "我想说").font(.headline)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if !live.expanded {
+                    icon("clock.arrow.circlepath", "本场发言历史") { hideKeyboard(); live.browsing = true }
+                }
+                Button {
+                    hideKeyboard()
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { live.expanded.toggle() }
+                } label: {
+                    ReadingSizeIcon(sideBySide: wide, expanded: live.expanded)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(live.expanded ? "恢复分区" : "放大照读")
+                    .disabled(!live.expanded && (live.page.result == nil || live.page.showingOptions))
             }
-        }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.75).frame(minHeight: 42)
+        }.frame(minHeight: 44)
     }
+
+    private func question(_ text: String) -> some View {
+        HStack(spacing: 2) {
+            Button { fullQuote.toggle() } label: {
+                Text(verbatim: text).font(.subheadline).foregroundStyle(.primary)
+                    .lineLimit(fullQuote && !typing ? nil : 2)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+            }.accessibilityHint("展开或折叠日语原文")
+            icon("xmark", "退出回答并恢复草稿") { hideKeyboard(); live.closeQuestion() }
+        }.padding(.leading, 8)
+            .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(alignment: .leading) { Capsule().fill(accent).frame(width: 3).padding(.vertical, 6) }
+    }
+
     private var editor: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2) {
             ZStack(alignment: .leading) {
-                if writer.draft.isEmpty { Text("输入中文或关键词").font(.subheadline).padding(.leading,5).foregroundStyle(.secondary).allowsHitTesting(false) }
-                DraftEditor(text: $writer.draft, submitted: writer.current?.input, composing: $composing)
+                if live.page.draft.isEmpty {
+                    Text(live.answering ? "补充想法（可选）" : "输入中文")
+                        .font(.subheadline).padding(.leading, 5).foregroundStyle(.secondary).allowsHitTesting(false)
+                }
+                DraftEditor(text: Binding(get: { live.page.draft }, set: live.edit),
+                            submitted: live.page.result?.input, composing: $composing)
             }.frame(height: typing ? 50 : 44)
-            if typing { icon("keyboard.chevron.compact.down","收起键盘") { hideKeyboard() } }
-            if !writer.draft.isEmpty && !composing {
-                icon("xmark.circle.fill","清空输入") { writer.draft = "" }.foregroundStyle(.secondary)
+            if typing {
+                icon("keyboard.chevron.compact.down","收起键盘") { hideKeyboard() }
+            } else if !live.page.draft.isEmpty {
+                icon("xmark.circle","清空输入") { live.edit("") }
             }
             Button {
-                if writer.working { writer.cancel() }
-                else {
-                    hideKeyboard()
-                    writer.submit(context: context())
-                }
+                if live.working { live.cancel() } else { generate() }
             } label: {
-                HStack(spacing: 4) {
-                    if writer.working { ProgressView().tint(.white).controlSize(.small) }
-                    else { Image(systemName: "sparkles") }
-                    Text(writer.working ? "取消" : writer.input.count > 300 ? "超长" : "生成")
-                }.font(.subheadline.bold()).fixedSize().padding(.horizontal,10).frame(minHeight:44)
-                    .foregroundStyle(.white).background(brand, in: RoundedRectangle(cornerRadius:12))
-            }.buttonStyle(.plain).disabled(!writer.working && (!writer.canSubmit || composing))
-                .opacity(writer.working || (writer.canSubmit && !composing) ? 1 : 0.5)
-        }.padding(5).background(canvas,in: RoundedRectangle(cornerRadius:15))
-            .overlay(RoundedRectangle(cornerRadius:15).stroke(typing ? accent : Color.secondary.opacity(0.6)))
+                Image(systemName: live.working ? "stop.fill" : "arrow.up")
+                    .font(.headline).foregroundStyle(.white).frame(width: 36,height: 36)
+                    .background(brand, in: Circle()).frame(width: 44,height: 44)
+            }.accessibilityLabel(live.working ? "取消生成" : "生成")
+                .disabled(!live.working && (!live.canSend || composing))
+                .opacity(live.working || live.canSend && !composing ? 1 : 0.45)
+        }.padding(3).background(surface, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(typing ? 0.75 : 0.28)))
     }
-    private var result: some View {
-        ScrollView {
-            VStack(alignment: .leading,spacing: 6) {
-                if writer.input.count > 300 { Text("每次最多 300 字，请分段输入。").foregroundStyle(.orange) }
-                if let note = writer.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                if let row = writer.current {
-                    JapaneseReading(text: row.version.text, scale: expanded ? 1.18 : 1)
-                    if let chinese = row.version.translation {
-                        Text("回译 · " + chinese).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    if let error = writer.backError { Text(error).font(.caption).foregroundStyle(.orange) }
-                    if row.version.local && writer.config.enabled && !writer.showOld {
-                        Button("AI 重新生成") { writer.submit(context: context()) }
-                    }
-                } else if !writer.working {
-                    Text(writer.config.enabled ? "点「生成」发送输入和获准的辅助信息。可在 Aa 查看本场授权。" : "当前使用本地中译日。可在 AI 服务中配置模型。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
-        }.id(writer.current?.version.id)
-    }
-    private var actions: some View {
-        ScrollView(.horizontal,showsIndicators:false) {
-            HStack(spacing: 4) {
-                Menu {
-                    ForEach(ExpressionEdit.allCases, id: \.self) { action in
-                        Button(action.rawValue) { writer.submit(action, context: context()) }
-                    }
-                } label: { Label("改写",systemImage:"arrow.triangle.2.circlepath").padding(.horizontal,8).frame(height:44) }
-                .disabled(composing || writer.current == nil || writer.showOld || !writer.config.enabled)
-                Button(writer.translating ? "回译中" : "回译") { writer.backTranslate() }
-                    .disabled(writer.current == nil || writer.translating || writer.current?.version.translation != nil)
-                    .frame(minWidth:44,minHeight:44)
-                icon("arrow.uturn.backward","上一版") { writer.undo() }.disabled((writer.current?.index ?? 0) == 0 || writer.working)
-                icon(writer.current.map(writer.isSaved) == true ? "star.fill" : "star","收藏或取消收藏") {
-                    confirmFavorite = writer.current
-                }.disabled(writer.current == nil)
-                icon("doc.on.doc","复制日语") { UIPasteboard.general.string = writer.current?.version.text }
-                    .disabled(writer.current == nil)
-                Menu {
-                    Button("智能回答与术语", action: openPhrases)
-                    Button("AI 服务",action:openSettings)
-                    Button("复制输入") { UIPasteboard.general.string = writer.draft }.disabled(writer.input.isEmpty)
-                    Button("粘贴输入") { if let value = UIPasteboard.general.string { writer.draft = value } }
-                } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }.accessibilityLabel("更多")
-            }.font(.subheadline.weight(.medium))
-        }.fixedSize(horizontal:false,vertical:true)
-    }
-    var body: some View {
-        VStack(spacing: 0) {
-            if !typing { title; options }
-            editor
-            if !typing { result; Divider(); actions }
-            else if writer.input.count > 300 { Text("请将输入分为每段 300 字以内").font(.caption) }
-        }
-        .padding(.horizontal,10).background(surface)
-        .onDisappear { composing = false }
-        .sheet(isPresented:$history) { ExpressionHistory(writer:writer) }
-        .alert(item:$confirmFavorite) { item in
-            let saved = writer.isSaved(item)
-            return Alert(title: Text(saved ? "删除本机收藏？" : "收藏通用表达？"),
-                         message: Text(saved ? "本场记录仍会保留。" : "仅将本条中文和日语保存在本机。请勿收藏客户或会议机密。"),
-                         primaryButton: .default(Text(saved ? "删除" : "收藏")) { writer.favorite(item) },
-                         secondaryButton: .cancel(Text("取消")))
-        }
-        .onChange(of: autoTranslate) { _,on in if on { writer.autoBack() } }
-    }
-}
 
-private struct ExpressionHistory: View {
-    @ObservedObject var writer: ExpressionModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var saved = false
-    var body: some View {
-        NavigationStack {
-            List {
-                Picker("范围",selection:$saved) { Text("本场记录").tag(false); Text("我的收藏").tag(true) }.pickerStyle(.segmented)
-                ForEach(saved ? writer.favorites : writer.log.history) { row in
-                    Button {
-                        writer.restore(row)
-                        dismiss()
-                    } label: {
-                        VStack(alignment:.leading,spacing:7) {
-                            Text(row.date,style:.time).font(.caption)
-                            Text(row.version.text).font(.headline).foregroundStyle(.primary)
-                            Text(row.input).foregroundStyle(.secondary)
-                        }
-                    }.swipeActions {
-                        if saved { Button("删除收藏", role:.destructive) { writer.favorite(row) } }
-                    }
-                }
-                Text("点按记录恢复内容。仅主动收藏的通用表达跨会议保留。").font(.footnote).foregroundStyle(.secondary)
-            }.navigationTitle("生成历史").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("关闭") { dismiss() } } }
-        }
-    }
-}
-
-struct ExpressionReader: View {
-    @ObservedObject var meeting: MeetingModel
-    let version: ExpressionVersion
-    var parallel: [String] = []
-    var reportLines: [String]? = nil
-    @Environment(\.dismiss) private var dismiss
-    @State private var index = 0
-    @State private var playing = false
-    @State private var speed = 1.0
-    @State private var showChinese = false
-    @State private var options = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var lines: [String] { reportLines ?? ReadingLines.split(version.text) }
-    private func advance(_ delta: Int) {
-        index = max(0,min(lines.count-1,index+delta))
-    }
-    var body: some View {
+    private var choices: some View {
         VStack(spacing: 6) {
-            HStack {
-                Button("返回") { dismiss() }.frame(minWidth:44,minHeight:44)
-                Spacer()
-                Text("\(index+1) / \(lines.count)").monospacedDigit()
-                Spacer()
-                Button("Aa") { options = true }.frame(width:44,height:44)
-                if meeting.phase != .idle {
-                    MeetingControls(model: meeting)
-                }
+            ForEach(live.page.options.indices, id: \.self) { index in
+                let choice = live.page.options[index]
+                Button { live.select(choice) } label: {
+                    HStack {
+                        Text("\(index+1)").font(.footnote.bold()).foregroundStyle(accent)
+                            .frame(width: 24, height: 24).background(accent.opacity(0.09), in: Circle())
+                        Text(verbatim: choice.zh).multilineTextAlignment(.leading)
+                            .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(accent)
+                    }.frame(minHeight: 44).padding(.horizontal, 8)
+                        .background(surface, in: RoundedRectangle(cornerRadius: 12))
+                }.disabled(!live.enabled)
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment:.leading,spacing:20) {
-                        ForEach(lines.indices,id:\.self) { n in
-                            VStack(alignment: .leading, spacing: 6) {
-                                JapaneseReading(text: lines[n],scale: n == index ? 1.52 : 1)
-                                if n == index && parallel.indices.contains(n) {
-                                    Text(parallel[n]).font(.body).foregroundStyle(.secondary)
-                                }
-                            }
-                                .padding(.leading,14).opacity(n == index ? 1 : 0.69)
-                                .overlay(alignment:.leading) {
-                                    if index == n { Capsule().fill(accent).frame(width:5) }
-                                }
-                                .contentShape(Rectangle()).onTapGesture {
-                                    playing = false
-                                    if index == n { advance(1) } else { index = n }
-                                }.id(n)
-                        }
-                        if showChinese, let back = version.translation { Text(back).foregroundStyle(.secondary) }
-                    }.padding(.vertical,10)
-                }
-                .onScrollPhaseChange { _,phase in if phase == .interacting { playing = false } }
-                .onChange(of:index) { _,n in
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration:0.23)) {
-                        proxy.scrollTo(n,anchor:.center)
-                    }
-                }
-            }
-            ScrollView(.horizontal,showsIndicators:false) {
-                HStack(spacing:16) {
-                    Button("上一句") { playing = false; advance(-1) }.disabled(index == 0)
-                    Button(playing ? "暂停滚动" : "自动滚动") {
-                        if !playing && index+1 == lines.count { index = 0 }
-                        playing.toggle()
-                    }.buttonStyle(.borderedProminent)
-                    Button("下一句") { playing = false; advance(1) }.disabled(index+1 >= lines.count)
-                    Menu(String(format:"%.1f×",speed)) {
-                        ForEach([0.5,0.8,1.0,1.2,1.5,2.0],id:\.self) { factor in
-                            Button(String(format:"%.1f×",factor)) { speed = factor }
-                        }
-                    }
-                    if version.translation != nil { Toggle("回译",isOn:$showChinese).fixedSize() }
-                }.frame(minHeight:44)
-            }.fixedSize(horizontal:false,vertical:true).defaultScrollAnchor(.center,for:.alignment)
-        }.padding(.horizontal,16)
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = meeting.phase == .running }
-        .onChange(of:options) { _,open in if open { playing = false } }
-        .sheet(isPresented:$options) { NavigationStack { Form { ReadingSettings() }.toolbar {
-            ToolbarItem(placement:.confirmationAction) { Button("完成") { options = false } }
-        } } }
-        .task(id: "\(playing)-\(index)-\(speed)") {
-            guard playing, lines.indices.contains(index) else { return }
-            do { try await Task.sleep(for:.seconds(max(1.6,Double(lines[index].count)/5.0)/speed)) }
-            catch { return }
-            if index+1 < lines.count { advance(1) } else { playing = false }
         }
+    }
+
+    @ViewBuilder private func reading(_ item: ExpressionRecord) -> some View {
+        JapaneseReading(text: item.version.text, scale: live.expanded ? 1.5 : 1)
+        if let chinese = item.version.translation {
+            Text(verbatim: chinese).font(live.expanded ? .title3 : .subheadline)
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else if live.backError && live.enabled {
+            Button("回译失败，重试") { live.backTranslateIfNeeded() }.foregroundStyle(accent)
+        }
+        if item.version.local { Text("本地翻译").font(.caption).foregroundStyle(accent) }
+        if !live.expanded && live.enabled {
+            Button { generate(rewrite: true) } label: {
+                Label("重新生成", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline).frame(minHeight: 44).foregroundStyle(accent)
+            }.disabled(live.working)
+        }
+    }
+
+    private var history: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                if live.history.isEmpty { Text("本场暂无发言").foregroundStyle(.secondary) }
+                ForEach(live.history) { item in
+                    Button { live.restore(item) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: item.version.text)
+                            Text(verbatim: item.version.translation ?? item.input)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .multilineTextAlignment(.leading).contentShape(Rectangle())
+                    }
+                    Divider()
+                }
+            }
+        }
+    }
+
+    private var content: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                if !live.expanded, let quote = live.page.question { question(quote.text) }
+                if live.working {
+                    ProgressView("正在生成…").font(.subheadline)
+                }
+                if let note = live.note {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                }
+                if live.page.showingOptions {
+                    choices
+                } else if let item = live.page.result {
+                    reading(item)
+                } else if !live.working && live.note == nil {
+                    Text(live.answering ? (live.speechAllowed ? "直接生成三个回答，或输入自己的想法。" : "请输入自己的想法，或点顶部「本地」开启发言与回答。") : "输入中文，生成日语表达。")
+                        .font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+        }.scrollPosition($scroll)
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            if !typing || !wide { title }
+            if live.browsing { history }
+            else {
+                if typing {
+                    if let quote = live.page.question { question(quote.text) }
+                    Spacer(minLength: 0)
+                } else { content }
+                if !live.expanded && live.enabled {
+                    if live.input.count > 300 {
+                        Text("最多 300 字，当前 \(live.input.count) 字").font(.caption).foregroundStyle(.red)
+                    }
+                    editor
+                }
+            }
+        }
+        .padding(.horizontal, wide ? 10 : 16).padding(.bottom, typing ? 4 : 8)
+        .buttonStyle(.plain)
+        .onChange(of: live.enabled) { _, enabled in if !enabled { hideKeyboard() } }
+        .onChange(of: live.page.question) { _, _ in fullQuote = false; scroll.scrollTo(edge: .top) }
+        .onChange(of: live.page.result?.id) { _, _ in scroll.scrollTo(edge: .top) }
+        .onChange(of: live.page.showingOptions) { _, _ in scroll.scrollTo(edge: .top) }
     }
 }

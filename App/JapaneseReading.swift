@@ -133,9 +133,8 @@ struct JapaneseReading: View {
                 WordWrap {
                     ForEach(units.indices, id: \.self) { i in
                         let item = units[i]
-                        let hide = mode == .hard && ReadingUnit.familiar.contains(item.word)
                         VStack(spacing: 1) {
-                            Text(hide ? " " : item.ruby)
+                            Text(item.ruby)
                                 .font(.system(size: size * CGFloat(rubyScale) * 0.5))
                                 .lineLimit(1).minimumScaleFactor(0.65).foregroundStyle(accent)
                             Text(item.word).font(.system(size: size, weight: .semibold))
@@ -165,16 +164,12 @@ struct ReadingSettings: View {
     @AppStorage("expression.ruby") private var mode: RubyMode = .all
     @AppStorage("expression.rubyScale") private var rubyScale = 1.0
     @AppStorage("expression.font") private var fontSize = 23.0
-    @AppStorage("expression.back") private var back = false
     var body: some View {
         Section("日语照读") {
-            Picker("假名", selection: $mode) {
-                ForEach(RubyMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
+            Toggle("汉字上方显示假名", isOn: Binding(get: { mode != .off }, set: { mode = $0 ? .all : .off }))
             Stepper("日语正文 \(Int(fontSize)) pt", value: $fontSize, in: 16...38, step: 1)
             Stepper("假名 \(Int((rubyScale*100).rounded()))%", value: $rubyScale, in: 0.8...1.6, step: 0.1)
-            Toggle("始终显示中文回译", isOn: $back)
-            Text("读音优先采用自定义与内置术语，其他词由设备估算。仅难词模式会隐藏常用词注音。问号表示读音未确认，专名请自行核对。").font(.footnote)
+            Text("读音优先采用自定义与内置术语，其他词由设备估算。问号表示读音未确认，专名请自行核对。").font(.footnote)
         }
     }
 }

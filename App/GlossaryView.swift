@@ -1,9 +1,22 @@
 import SwiftUI
 
-private struct GlossaryDraft: Identifiable {
+struct GlossaryDraft: Identifiable {
     let id = UUID()
     let original: String?
     let entry: GlossaryEntry
+
+    static func save(_ entry: GlossaryEntry, original: String?, data: Binding<Data>) -> String? {
+        guard let normalized = ITGlossary.normalized(entry) else {
+            return "请输入有效术语及中文释义（术语最多 80 字、释义 240 字）。"
+        }
+        var entries = ITGlossary.decode(data.wrappedValue).filter { $0.term != original }
+        guard !entries.contains(where: { ITGlossary.key($0.term) == ITGlossary.key(normalized.term) }) else { return "已存在同名自定义词条，请编辑原词条。" }
+        guard entries.count < ITGlossary.customLimit else { return "最多保存 100 条自定义术语。" }
+        entries.append(normalized)
+        guard let encoded = ITGlossary.encode(entries) else { return "保存失败，请重试。" }
+        data.wrappedValue = encoded
+        return nil
+    }
 }
 struct GlossaryView: View {
     @Binding var data: Data
@@ -17,16 +30,6 @@ struct GlossaryView: View {
     private func store(_ entries: [GlossaryEntry]) -> String? {
         guard let encoded = ITGlossary.encode(entries) else { return "保存失败，请重试。" }
         data = encoded; return nil
-    }
-    private func save(_ entry: GlossaryEntry, original: String?) -> String? {
-        guard let normalized = ITGlossary.normalized(entry) else {
-            return "请输入有效术语及中文释义（术语最多 80 字、释义 240 字）。"
-        }
-        var entries = custom.filter { $0.term != original }
-        guard !entries.contains(where: { ITGlossary.key($0.term) == ITGlossary.key(normalized.term) }) else { return "已存在同名自定义词条，请编辑原词条。" }
-        guard entries.count < ITGlossary.customLimit else { return "最多保存 100 条自定义术语。" }
-        entries.append(normalized)
-        return store(entries)
     }
     private func row(_ entry: GlossaryEntry) -> some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -131,12 +134,12 @@ struct GlossaryView: View {
                     }
                 }
                 .sheet(item: $draft) { item in
-                    GlossaryEditor(draft: item) { entry in save(entry, original: item.original) }
+                    GlossaryEditor(draft: item) { entry in GlossaryDraft.save(entry, original: item.original, data: $data) }
                 }
         }
     }
 }
-private struct GlossaryEditor: View {
+struct GlossaryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var term: String
     @State private var reading: String

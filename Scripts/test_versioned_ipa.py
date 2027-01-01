@@ -83,6 +83,13 @@ class VersionedIpaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'background modes'):
             publish_ipa(self.source, self.bundle, self.folder)
 
+    def test_foreground_only_starting_with_redesign(self):
+        self.fixture(version='0.5.0', build='24', modes=['audio'])
+        with self.assertRaisesRegex(ValueError, 'background modes'):
+            publish_ipa(self.source, self.bundle, self.folder)
+        self.fixture(version='0.5.0', build='24')
+        self.assertEqual(publish_ipa(self.source, self.bundle, self.folder), 'KikuMeet-v0.5.0.ipa')
+
     def test_next_version_uses_plist(self):
         self.fixture(version='0.4.1', build='13', modes=['audio'])
         self.assertEqual(publish_ipa(self.source, self.bundle, self.folder), 'KikuMeet-v0.4.1.ipa')

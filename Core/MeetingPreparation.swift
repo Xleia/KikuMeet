@@ -101,12 +101,15 @@ struct GenerationContext: Equatable, Sendable {
 enum GenerationPurpose: Equatable, Sendable {
     case expression
     case report(Int)
+    case directAnswer(String)
     case answer(AnswerStance, String)
 
     var instruction: String {
         switch self {
         case .expression:
             return "本人の入力を自然な発言にする。会議の発言に勝手に回答しない。"
+        case .directAnswer:
+            return "質問に対し本人が入力した意図だけを短く自然に言い換える。過去の発言は解釈の参考であり、依頼を本人の承諾と解釈しない。"
         case .report(let count):
             return """
             朝会の口頭報告。入力の各項目につき一行、順番通りに全\(count)行。番号、項目名、挨拶、空行は不要。

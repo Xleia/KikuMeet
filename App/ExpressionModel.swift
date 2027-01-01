@@ -9,15 +9,16 @@ struct ExpressionServices: Sendable {
     }
     var translate: @Sendable (String) async throws -> String = { input in
         let from = AppleTranslation.target, to = AppleTranslation.source
-        guard await LanguageAvailability().status(from: from, to: to) == .installed else {
-            throw ExpressionFailure.resource
+        return try await AppleTranslation.withLocalRetry {
+            let session = TranslationSession(installedSource: from, target: to)
+            return try await session.translate(input).targetText.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        try Task.checkCancellation()
-        let session = TranslationSession(installedSource: from, target: to)
-        let result = try await session.translate(input)
-        return result.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var backTranslate: @Sendable (String) async throws -> String = { try await AppleTranslation().translate($0) }
+
+    var live: @Sendable (LiveRequest, ExpressionConfig, ExpressionSpeed) async throws -> String = {
+        try await RelayClient.shared.live($0, config: $1, speed: $2)
+    }
 
     func limited(_ request: ExpressionRequest, config: ExpressionConfig, speed: ExpressionSpeed) async throws -> String {
         try await withThrowingTaskGroup(of: String.self) { group in

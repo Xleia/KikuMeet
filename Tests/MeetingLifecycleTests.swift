@@ -166,22 +166,17 @@ final class MeetingLifecycleTests: XCTestCase {
         _ = t.accept(event(id, "人生システム"))
         let row = try XCTUnwrap(t.segments.first)
         let model = MeetingModel(transcript: t)
-        for path in [\MeetingModel.correction, \MeetingModel.historyCorrection] {
-            model[keyPath: path] = CaptionDraft(row)
-            let draft = try XCTUnwrap(model[keyPath: path])
-            draft.text = "4320"
-            model.background(); model.foreground()
-            let reopened = CaptionEditor(model: model, edit: try XCTUnwrap(model[keyPath: path]))
-            XCTAssertEqual(reopened.edit.text, "4320")
-            XCTAssertTrue(draft.matches(model.transcript.row(id: row.id)))
-            XCTAssertEqual(model.transcript.segments.first?.japanese, row.japanese)
-            var changed = row; changed.revision += 1
-            XCTAssertFalse(draft.matches(changed))
-            model[keyPath: path] = nil
-        }
-        model.historyCorrection = CaptionDraft(row)
+        model.correction = CaptionDraft(row)
+        let draft = try XCTUnwrap(model.correction)
+        draft.text = "4320"
+        model.background(); model.foreground()
+        let reopened = CaptionEditor(model: model, edit: try XCTUnwrap(model.correction))
+        XCTAssertEqual(reopened.edit.text, "4320")
+        XCTAssertTrue(draft.matches(model.transcript.row(id: row.id)))
+        XCTAssertEqual(model.transcript.segments.first?.japanese, row.japanese)
+        var changed = row; changed.revision += 1
+        XCTAssertFalse(draft.matches(changed))
         model.clear()
-        XCTAssertNil(model.historyCorrection)
         XCTAssertNil(model.correction)
     }
 
@@ -316,8 +311,6 @@ final class MeetingLifecycleTests: XCTestCase {
         model.switchMode(.meter)
         model.authorized = true
         await model.start(using: { _ in AudioSnapshot() })?.value
-        model.setBackgroundCapture(true)
-        XCTAssertFalse(model.backgroundCapture)
         model.background()
         model.foreground()
         XCTAssertEqual(model.phase, .idle)
@@ -350,10 +343,8 @@ final class MeetingLifecycleTests: XCTestCase {
 
     @MainActor func testDefaultBackgroundPausesAndForegroundNeverStarts() async {
         let model = MeetingModel()
-        model.setBackgroundCapture(true)
         model.authorized = true
         await model.start(using: { _ in AudioSnapshot() })?.value
-        XCTAssertFalse(model.backgroundCapture)
         model.background()
         XCTAssertEqual(model.phase, .paused)
         XCTAssertNil(model.resume(using: { _ in AudioSnapshot() }))
@@ -369,7 +360,7 @@ final class MeetingLifecycleTests: XCTestCase {
         model.stop()
     }
 
-    @MainActor func testBackgroundCancelsPendingExpressionEvenWhenAudioContinues() async {
+    @MainActor func testBackgroundCancelsPendingExpressionAndPausesAudio() async {
         let suite = "LifecycleTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -381,20 +372,19 @@ final class MeetingLifecycleTests: XCTestCase {
         model.authorized = true
         await model.start(using: { _ in AudioSnapshot() })?.value
         model.writer.apply(.init(enabled: true))
-        model.setBackgroundCapture(true)
         model.writer.draft = "会后确认"
         let job = model.writer.submit()
         XCTAssertTrue(model.writer.working)
         model.background()
         XCTAssertFalse(model.writer.working)
         await job?.value
-        XCTAssertEqual(model.phase, .running)
+        XCTAssertEqual(model.phase, .paused)
         XCTAssertEqual(model.writer.draft, "会后确认")
         XCTAssertNil(model.writer.current)
         model.stop()
     }
 
-    @MainActor func testOptionalBackgroundRevokesAIAndExpiresAtEnd() async {
+    @MainActor func testBackgroundRevokesAIAndPreservesDraftUntilNextSuccessfulStart() async {
         let suite = "LifecycleTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -406,31 +396,37 @@ final class MeetingLifecycleTests: XCTestCase {
         writer.apply(ExpressionConfig(enabled: true))
         model.assistant.setCaptions(true)
         writer.draft = "尚未发送"
+        model.conversation.setGrants(speech: true, captions: true)
+        model.conversation.edit("未提交的练习")
+        XCTAssertTrue(model.conversation.enabled)
         model.assistant.setAutomatic(true, writer: writer)
         XCTAssertTrue(model.assistant.permission.automatic)
-        model.setBackgroundCapture(true)
         model.background()
-        XCTAssertEqual(model.phase, .running)
+        XCTAssertEqual(model.phase, .paused)
+        XCTAssertFalse(model.conversation.enabled)
+        XCTAssertFalse(model.conversation.captionsAllowed || model.conversation.speechAllowed)
+        XCTAssertEqual(model.conversation.page.draft, "未提交的练习")
         XCTAssertEqual(model.assistant.permission, MeetingPermission())
         model.interrupt(reason: "测试中断")
         model.foreground()
         XCTAssertEqual(model.phase, .paused)
         XCTAssertEqual(model.assistant.preparation.today, "准备")
         model.stop()
-        XCTAssertFalse(model.backgroundCapture)
         XCTAssertEqual(model.timeline.pauseCount, 1)
         let old = model.meetingID
         model.authorized = true
         await model.start(using: { _ in throw AppFailure("失败") })?.value
         XCTAssertEqual(model.meetingID, old)
         XCTAssertEqual(writer.draft, "尚未发送")
+        XCTAssertEqual(model.conversation.page.draft, "未提交的练习")
         XCTAssertEqual(model.timeline.pauseCount, 1)
         model.authorized = true
         await model.start(using: { _ in AudioSnapshot() })?.value
         XCTAssertNotEqual(model.meetingID, old)
         XCTAssertTrue(writer.draft.isEmpty)
+        XCTAssertTrue(model.conversation.page.draft.isEmpty)
+        XCTAssertFalse(model.conversation.captionsAllowed || model.conversation.speechAllowed)
         XCTAssertEqual(model.timeline.pauseCount, 0)
-        XCTAssertFalse(model.backgroundCapture)
         writer.draft = "新会议"
         model.clear()
         XCTAssertTrue(writer.draft.isEmpty)

@@ -599,28 +599,13 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(MeetingLayoutPolicy.usesLandscape(width: 850, height: 390))
         XCTAssertFalse(MeetingLayoutPolicy.usesLandscape(width: 430, height: 210))
     }
-    func testExpandedReadingKeepsTheSplitHistoryViewport() {
-        let portrait = MeetingLayoutPolicy.Split(length: 714, side: false, ratio: 0.55)
-        XCTAssertEqual(portrait.pane, 385, accuracy: 0.001)
-        let reading = MeetingLayoutPolicy.Split(length: 714, side: false, ratio: 0.55, expanded: true)
-        XCTAssertEqual(reading.pane, 178.5)
-        XCTAssertEqual(reading.historyPane, portrait.pane)
-        XCTAssertEqual(reading.bar, 0)
+    func testFourMeetingSplits() {
+        XCTAssertEqual(MeetingLayoutPolicy.captionShare(side: true, expanded: false), 0.65)
+        XCTAssertEqual(MeetingLayoutPolicy.captionShare(side: true, expanded: true), 0.35)
+        XCTAssertEqual(MeetingLayoutPolicy.captionShare(side: false, expanded: false), 0.60)
+        XCTAssertEqual(MeetingLayoutPolicy.captionShare(side: false, expanded: true), 0.30)
+    }
 
-        // With little room, the editor minimum constrains the normal split.
-        let wide = MeetingLayoutPolicy.Split(length: 714, side: true, ratio: 0.68)
-        XCTAssertEqual(wide.pane, 406)
-        let enlarged = MeetingLayoutPolicy.Split(length: 714, side: true, ratio: 0.68, expanded: true)
-        XCTAssertEqual(enlarged.historyPane, wide.pane)
-        XCTAssertLessThan(enlarged.pane, wide.pane)
-    }
-    func testKeyboardTakesPriorityOverExpandedReading() {
-        let typing = MeetingLayoutPolicy.Split(length: 210, side: false, ratio: 0.55,
-                                                expanded: true, keyboardEditorHeight: 82)
-        XCTAssertEqual(typing.pane, 128)
-        XCTAssertEqual(typing.bar, 0)
-        XCTAssertEqual(typing.historyPane, 0)
-    }
     func testHistoryFollowingDoesNotResumeWithoutExplicitAction() {
         var state = HistoryFollowState()
         XCTAssertTrue(state.following)

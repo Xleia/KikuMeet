@@ -26,6 +26,11 @@ struct CaptionAssembler {
     private(set) var pending: RecognitionEvent?
     private(set) var callbacks = 0
 
+    static func holdMS(for text: String) -> Int {
+        if text.count == 1 || ["ていませ", "につい", "について", "ので", "ですが", "までに", "の", "、"].contains(where: { text.hasSuffix($0) }) { return 1150 }
+        return 650
+    }
+
     mutating func flush() -> RecognitionEvent? {
         defer { pending = nil }
         return pending
@@ -65,13 +70,16 @@ struct CaptionAssembler {
         let gap = input.span.start - prior.span.end
         let previous = prior.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let boundary = ["別件", "次に", "ところで", "話は変わ", "はい、", "いいえ、"].contains { text.hasPrefix($0) }
-        guard prior.session == input.session, (0...400_000).contains(gap),
+        let maxGap: Int64 = Self.holdMS(for: previous) > 650 ? 800_000 : 400_000
+        guard prior.session == input.session, (0...maxGap).contains(gap),
               !boundary, !text.contains("："), !text.contains(": "),
               previous != text, prior.text.count + input.text.count <= 96,
               input.span.end - prior.span.start <= 12_000_000 else { return nil }
         let parts = prior.parts.isEmpty ? [CaptionPart(span: prior.span, text: prior.text)] : prior.parts
         return RecognitionEvent(session: input.session, span: .init(start: prior.span.start, end: input.span.end),
                                 text: prior.text + input.text, final: true,
+                                alternatives: prior.alternatives.prefix(2).map { $0 + input.text }
+                                    + input.alternatives.prefix(2).map { prior.text + $0 },
                                 parts: parts + [CaptionPart(span: input.span, text: input.text)])
     }
 }
@@ -366,7 +374,7 @@ struct Transcript: Sendable {
             let old = segments[index]
             // Final results are normally disjoint. A replay/revision of one range is one row.
             // Never combine distinct adjacent utterances simply because their text is identical.
-            if old.japanese == text {
+            if old.japanese == text || old.originalJapanese == text {
                 segments[index].span = AudioSpan(start: min(old.span.start, event.span.start), end: max(old.span.end, event.span.end))
                 return (.replay, nil)
             }
@@ -376,6 +384,7 @@ struct Transcript: Sendable {
                     (event.span.start <= old.span.start && event.span.end >= old.span.end) else { return (.ambiguous, nil) }
             segments[index].span = event.span
             segments[index].japanese = text
+            segments[index].originalJapanese = nil
             segments[index].alternatives = alternatives
             segments[index].parts = event.parts
             segments[index].revision += 1
@@ -431,6 +440,21 @@ struct Transcript: Sendable {
         guard segments[index].translation == .pending else { return false }
         segments[index].translation = result; return true
     }
+    mutating func autoCorrect(_ target: Segment, to value: String) -> WorkToken? {
+        guard !target.userConfirmed, target.originalJapanese == nil,
+              let token = correct(target, to: value), let index = index(for: token) else { return nil }
+        segments[index].userConfirmed = false
+        segments[index].alternatives = target.alternatives
+        return token
+    }
+
+    mutating func enhance(_ token: WorkToken, chinese: String) -> Bool {
+        guard let index = index(for: token), segments[index].recognitionConflict == nil,
+              !chinese.isEmpty else { return false }
+        segments[index].translation = .translated(chinese)
+        return true
+    }
+
     mutating func retry(_ id: UUID) -> WorkToken? {
         guard session != nil, let index = indexByID[id], case .failed = segments[index].translation else { return nil }
         segments[index].translationAttempt += 1; segments[index].translation = .pending
@@ -463,29 +487,9 @@ enum MeetingLayoutPolicy {
         width >= 500 && width > height
     }
 
-    /// The hidden history keeps the normal split's extent while reading is enlarged.
-    struct Split {
-        let bar: CGFloat
-        let free: CGFloat
-        let pane: CGFloat
-        let historyPane: CGFloat
-
-        init(length: CGFloat, side: Bool, ratio: Double, expanded: Bool = false,
-             keyboardEditorHeight: CGFloat? = nil) {
-            let divider: CGFloat = 14
-            let editorMinimum: CGFloat = side ? 294 : 236
-            let normal = max(1, length - divider)
-            historyPane = min(normal * CGFloat(ratio), max(0, normal - editorMinimum))
-            bar = expanded || keyboardEditorHeight != nil ? 0 : divider
-            free = max(1, length - bar)
-            if let keyboardEditorHeight {
-                pane = max(0, free - keyboardEditorHeight)
-            } else if expanded {
-                pane = min(free * 0.25, max(0, free - editorMinimum))
-            } else {
-                pane = historyPane
-            }
-        }
+    static func captionShare(side: Bool, expanded: Bool) -> CGFloat {
+        if side { return expanded ? 0.35 : 0.65 }
+        return expanded ? 0.30 : 0.60
     }
 }
 struct HistoryFollowState: Equatable, Sendable {

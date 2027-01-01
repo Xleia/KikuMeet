@@ -121,6 +121,15 @@ actor RelayClient {
         }, decode: RelayPayload.decode)
     }
 
+    func live(_ request: LiveRequest, config: ExpressionConfig, speed: ExpressionSpeed) async throws -> String {
+        try Task.checkCancellation()
+        let key = try RelayKey.read(for: RelayAddress(config.endpoint))
+        let (result, _) = try await exchange(config: config, speed: speed, key: key, encode: { model, api in
+            try request.encode(model: model, api: api)
+        }, decode: RelayPayload.completedText)
+        return result
+    }
+
     func digest(_ sources: [MeetingDigest.Source], service: DigestService) async throws -> [MeetingDigest.Proposal] {
         try Task.checkCancellation()
         let key = try RelayKey.read(for: service.address)

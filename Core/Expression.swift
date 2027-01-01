@@ -106,6 +106,9 @@ enum RelayPayload {
         """
         var fields = request.context.fields
         fields["原文"] = request.input
+        if case .directAnswer(let question) = request.purpose {
+            fields["对方提问"] = question
+        }
         if case .answer(let stance, let question) = request.purpose {
             fields["对方提问"] = question
             fields["本人立场"] = stance.rawValue

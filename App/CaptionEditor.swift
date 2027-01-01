@@ -25,31 +25,6 @@ final class CaptionDraft: ObservableObject, Identifiable {
     }
 }
 
-extension View {
-    func captionLongPress(_ row: Segment, selection: Binding<CaptionDraft?>, enabled: Bool) -> some View {
-        contentShape(Rectangle())
-            .onLongPressGesture { if enabled { selection.wrappedValue = CaptionDraft(row) } }
-            .accessibilityAction(named: Text("修正这条字幕")) { if enabled { selection.wrappedValue = CaptionDraft(row) } }
-    }
-
-    func withCaptionPencil(_ row: Segment, selection: Binding<CaptionDraft?>, enabled: Bool) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            self
-            Button { selection.wrappedValue = CaptionDraft(row) } label: {
-                Image(systemName: "pencil")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(accent)
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
-            .accessibilityLabel("修正这条字幕")
-            .accessibilityValue(clockText(Double(row.span.start) / 1_000_000))
-            .accessibilityIdentifier("caption.edit.\(row.id.uuidString)")
-        }
-    }
-}
-
 // The presenter lives outside the scrolling rows so a new final or rotation
 // doesn't transfer an edit to the newest row or dismiss the keyboard.
 struct CaptionEditor: View {
@@ -58,6 +33,8 @@ struct CaptionEditor: View {
     @ObservedObject var edit: CaptionDraft
     @State private var choices = [CaptionSuggestion]()
     @State private var choicesFor: String?
+    @State private var term: GlossaryDraft?
+    @AppStorage("v022.customGlossary") private var glossary = Data()
     init(model: MeetingModel, edit: CaptionDraft) {
         self.model = model
         self.edit = edit
@@ -68,76 +45,114 @@ struct CaptionEditor: View {
     private var stale: Bool { !edit.matches(model.transcript.row(id: row.id)) }
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var original: String { row.originalJapanese ?? row.japanese }
+    private var selection: CaptionSuggestion? { choices.first { $0.preview == draft } }
+
+    private var textPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("识别原文").font(.subheadline).foregroundStyle(.secondary)
+            Text(verbatim: original)
+                .font(.headline).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).padding()
+                .background(surface, in: RoundedRectangle(cornerRadius: 15))
+            if let conflict = row.recognitionConflict {
+                Text("听写更新，请只修改本句").font(.footnote).foregroundStyle(.orange)
+                Text(verbatim: conflict)
+            }
+            Text("修正后的日语").font(.subheadline).foregroundStyle(.secondary)
+            TextField("输入日语", text: $edit.text, axis: .vertical)
+                .lineLimit(2...8)
+                .autocorrectionDisabled()
+                .accessibilityLabel("编辑当前日语定稿")
+                .padding(14).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).stroke(accent.opacity(0.4)))
+            Button { edit.text = original } label: {
+                Label("恢复原文", systemImage: "arrow.counterclockwise").frame(minHeight: 44)
+            }.disabled(draft == original)
+        }
+    }
+
+    private var termsPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !choices.isEmpty && !stale && (choicesFor == draft || selection != nil) {
+                Text("候选词").font(.subheadline).foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    ForEach(choices) { item in
+                        Button { edit.text = item.preview } label: {
+                            HStack {
+                                Text(verbatim: item.replacement).font(.headline)
+                                Spacer()
+                                Text(verbatim: item.meaning).font(.subheadline).foregroundStyle(.secondary)
+                                if selection == item { Image(systemName: "checkmark").foregroundStyle(accent) }
+                            }.frame(minHeight: 48).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityHint(item.preview)
+                        Divider()
+                    }
+                    Button("保留原文") { edit.text = original }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.padding(.horizontal, 14).background(surface, in: RoundedRectangle(cornerRadius: 15))
+            }
+            Button {
+                term = GlossaryDraft(original: nil, entry: .init(
+                    term: selection?.replacement ?? (trimmed.count <= 16 ? trimmed : ""),
+                    reading: "", meaning: selection?.meaning ?? ""))
+            } label: {
+                Label("加入个人术语", systemImage: "book")
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.horizontal, 14)
+                    .background(surface, in: RoundedRectangle(cornerRadius: 15))
+            }.disabled(stale || trimmed.isEmpty)
+            if stale {
+                Text("字幕已更新，请取消后重新核对。").foregroundStyle(.orange).font(.footnote)
+            } else {
+                Text("确认后只重译这一句。个人术语需单独保存。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if model.phase == .running {
+                Label("继续收音中", systemImage: "waveform").font(.footnote).foregroundStyle(accent)
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section("日语原文") {
-                    Text(verbatim: row.originalJapanese ?? row.japanese)
-                        .textSelection(.enabled)
-                    if let conflict = row.recognitionConflict {
-                        Text("听写更新，可能包含相邻句，请核对后只修改本句。").foregroundStyle(.orange)
-                        Text(verbatim: conflict)
-                    }
-                    if let original = row.originalJapanese {
-                        Button("恢复原文到草稿") { edit.text = original }
-                    }
-                }
-                if choicesFor == draft && !choices.isEmpty && !stale {
-                    Section("可能的用词 · 点选预览") {
-                        ForEach(choices) { item in
-                            Button { edit.text = item.preview } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(item.heard) → \(item.replacement) · \(item.meaning)").font(.headline)
-                                    Text(verbatim: item.preview).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
-                Section {
-                    TextField("输入日语", text: $edit.text, axis: .vertical)
-                        .lineLimit(2...8)
-                        .autocorrectionDisabled()
-                        .accessibilityLabel("编辑当前日语定稿")
-                } header: {
-                    Text("修改后整句")
-                } footer: {
-                    if stale {
-                        Text("字幕已更新，请取消后点铅笔重新核对。").foregroundStyle(.orange)
-                    } else {
-                        Text("确认后只重译这一条。已保存的会议和文件不会改变。")
-                    }
-                }
-                if model.phase == .running {
-                    Section("继续收音中") {
-                        Text(verbatim: model.transcript.provisional.isEmpty
-                            ? (model.transcript.segments.last?.japanese ?? "等待发言…") : model.transcript.provisional)
-                            .lineLimit(3)
-                    }
-                }
+            GeometryReader { proxy in
+                let layout = proxy.size.width >= 560
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 22))
+                    : AnyLayout(VStackLayout(spacing: 14))
+                ScrollView {
+                    layout {
+                        textPanel.frame(maxWidth: .infinity)
+                        termsPanel.frame(maxWidth: .infinity)
+                    }.padding(18)
+                }.scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .background(canvas.ignoresSafeArea())
             .navigationTitle("修正字幕")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("确认并重译") {
+                    Button("确认") {
                         if model.correct(row, to: trimmed) { dismiss() }
                     }.disabled(stale || !model.canCorrect || trimmed.isEmpty || trimmed == row.japanese)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .sheet(item: $term) { item in
+            GlossaryEditor(draft: item) { entry in
+                GlossaryDraft.save(entry, original: nil, data: $glossary)
+            }
+        }
         .interactiveDismissDisabled(draft != row.japanese)
         .task(id: draft) {
             let text = draft
+            guard selection == nil else { return }
             if text != row.japanese {
                 do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
             }
             let alternatives = text == row.japanese ? row.alternatives : []
             let context = model.terminology ? model.transcript.nearbyJapanese(for: row) : ""
-            let custom = ITGlossary.decode(UserDefaults.standard.data(forKey: "v022.customGlossary") ?? Data())
+            let custom = ITGlossary.decode(glossary)
             let result = await Task.detached(priority: .userInitiated) {
                 CaptionSuggestions.find(in: text, custom: custom, alternatives: alternatives, context: context)
             }.value
