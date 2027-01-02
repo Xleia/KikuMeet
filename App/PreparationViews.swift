@@ -12,15 +12,17 @@ struct MeetingLobby: View {
     @State private var inventory = AudioInventory(ports: nil)
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 26
 
     private func refresh() {
         inventory = AudioInventory(ports: AVAudioSession.sharedInstance().availableInputs?.map { AudioPortInfo($0) })
     }
+    private var needsDevice: Bool { model.kind == .external && model.selectedDevice == nil }
     private var source: String {
         if model.kind == .microphone { return "手机麦克风 · 练习" }
         if let device = model.selectedDevice { return device.name }
         let count = inventory.candidates(for: .external).count
-        return count == 0 ? "检测并选择外接设备" : "发现 \(count) 个有线输入，待确认"
+        return count == 0 ? "选择外接设备" : "发现 \(count) 个有线输入，待确认"
     }
     private var header: some View {
         HStack(spacing: 12) {
@@ -43,20 +45,26 @@ struct MeetingLobby: View {
     }
 
     private var introduction: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("实时会议助手").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("实时会议助手")
+                .font(.system(size: titleSize, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
             Text("实时识别日语、翻译中文，并提供日语回答建议。")
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var actions: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             if let message = model.errorMessage {
                 Text(message).font(.footnote).foregroundStyle(.orange)
+            } else if needsDevice {
+                Label {
+                    Text("请先选择外接设备").foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                }.font(.subheadline.weight(.medium))
             }
-            Label("仅使用已获授权的音源，会议默认不保存。", systemImage: "checkmark.shield")
-                .font(.footnote).foregroundStyle(.secondary)
             if model.phase == .preparing {
                 Button("取消启动") { model.cancelOpening() }
                     .buttonStyle(.bordered).controlSize(.large)
@@ -69,6 +77,8 @@ struct MeetingLobby: View {
                 .controlSize(.large).tint(brand).disabled(!model.canStart)
                 .accessibilityHint("点击开始即确认有权收音，启动时将复核音源。")
             }
+            Label("仅使用已获授权的音源，会议默认不保存。", systemImage: "checkmark.shield")
+                .font(.footnote).foregroundStyle(.secondary)
             if model.meetingStartedAt != nil {
                 Button("返回上一场", action: back).frame(minHeight: 44).disabled(model.busy)
             }
@@ -76,7 +86,7 @@ struct MeetingLobby: View {
     }
 
     private func line(_ name: String, _ icon: String, _ value: String, _ item: MeetingTool,
-                      ready: Bool = false) -> some View {
+                      ready: Bool = false, highlighted: Bool = false) -> some View {
         Button { tool = item } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).foregroundStyle(accent).frame(width: 24).accessibilityHidden(true)
@@ -84,29 +94,41 @@ struct MeetingLobby: View {
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(HStackLayout(spacing: 8))
                 layout {
-                    Text(name).font(.headline).layoutPriority(1)
+                    Text(name).font(.callout.weight(.semibold)).layoutPriority(1)
                     if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     if ready {
                         Label("已就绪", systemImage: "checkmark.circle.fill")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
                     } else {
-                        Text(value).font(.subheadline).foregroundStyle(.secondary)
+                        Text(value)
+                            .font(.subheadline.weight(highlighted ? .semibold : .regular))
+                            .foregroundStyle(highlighted ? accent : Color.secondary)
                             .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.footnote.bold())
+                    .foregroundStyle(highlighted ? accent : Color.secondary)
                     .accessibilityHidden(true)
-            }.padding(.vertical, 10).frame(minHeight: wide ? 48 : 58).contentShape(Rectangle())
+            }.padding(.vertical, 10).frame(minHeight: wide ? 44 : 58).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
-    private var devices: some View {
-        VStack(alignment: .leading, spacing: wide ? 10 : 16) {
-            Text("音频输入").font(.headline).accessibilityAddTraits(.isHeader)
-            InputPicker(model: model, microphoneTitle: "手机麦克风").controlSize(.large)
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title).font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+    }
+
+    private var audioInput: some View {
+        VStack(alignment: .leading, spacing: wide ? 8 : 12) {
+            sectionTitle("音频输入")
+            InputPicker(model: model, microphoneTitle: "手机麦克风")
+                .controlSize(.large)
+                .padding(.bottom, wide ? 2 : 4)
             VStack(spacing: 0) {
-                line("音源", "cable.connector", source, .meter)
-                if model.kind == .external && model.selectedDevice == nil {
+                line("音源", "cable.connector", source, .meter, highlighted: needsDevice)
+                if needsDevice {
                     ForEach(inventory.candidates(for: .external), id: \.uid) { port in
+                        Divider()
                         Button {
                             model.chooseWired(.init(device: port, profile: .measurement))
                         } label: {
@@ -115,21 +137,31 @@ struct MeetingLobby: View {
                         }.disabled(model.busy)
                     }
                 }
-                Divider()
-                line("日语识别", "waveform", model.speechStatus.label, .resources, ready: model.speechStatus.isReady)
-                Divider()
-                line("本地翻译", "globe", model.translationStatus.label, .resources, ready: model.translationStatus.isReady)
-                Divider()
-                line("AI 增强", "sparkles", grants ? "本场已授权" : "未开启", .grants)
             }.padding(.horizontal, 12).background(surface, in: RoundedRectangle(cornerRadius: 18))
+            Label(model.kind == .external ? "断线即暂停，不自动切换到手机麦克风。" : "麦克风可能收录周围谈话，请确认练习环境。",
+                  systemImage: "info.circle")
+                .font(.footnote).foregroundStyle(.secondary)
             if model.permissionStatus == .denied {
                 Button("打开系统设置，检查麦克风权限") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             }
-            Label(model.kind == .external ? "断线即暂停，不自动切换到手机麦克风。" : "麦克风可能收录周围谈话，请确认练习环境。",
-                  systemImage: "info.circle")
-                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: wide ? 22 : 34) {
+            audioInput
+            VStack(alignment: .leading, spacing: wide ? 8 : 12) {
+                sectionTitle("会议功能")
+                VStack(spacing: 0) {
+                    line("日语识别", "waveform", model.speechStatus.label, .resources, ready: model.speechStatus.isReady)
+                    Divider()
+                    line("本地翻译", "globe", model.translationStatus.label, .resources, ready: model.translationStatus.isReady)
+                    Divider()
+                    line("AI 增强", "sparkles", grants ? "本场已授权" : "未开启", .grants)
+                }.padding(.horizontal, 12).background(surface, in: RoundedRectangle(cornerRadius: 18))
+            }
         }.disabled(model.phase != .idle)
     }
 
@@ -142,11 +174,11 @@ struct MeetingLobby: View {
             ScrollView {
                 if columns {
                     HStack(spacing: 32) {
-                        VStack(spacing: 24) { introduction; actions }
+                        VStack(spacing: 36) { introduction; actions }
                         devices
                     }.padding(.horizontal, 22).padding(.vertical, 14)
                 } else {
-                    VStack(spacing: 36) {
+                    VStack(spacing: 42) {
                         introduction
                         devices
                         if !pinActions { actions }
