@@ -427,6 +427,16 @@
 			isa = PBXBuildFile;
 			fileRef = BB114F7FA009123B5A974C92;
 		};
+		0E2CB71B64712DE52C75DC52 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "WiredInputPicker.swift";
+			sourceTree = "<group>";
+		};
+		DD16764EE041FC774E8492C0 = {
+			isa = PBXBuildFile;
+			fileRef = 0E2CB71B64712DE52C75DC52;
+		};
 		11E5A6D79D94AC6BFC453BF7 = {
 			isa = PBXGroup;
 			children = (
@@ -455,6 +465,7 @@
 				81229B033F8591857E867F0A,
 				527977082ECB4C331C0D88FD,
 				BB114F7FA009123B5A974C92,
+				0E2CB71B64712DE52C75DC52,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -866,6 +877,7 @@
 				0D2DBC00D12432A74F393D85,
 				6352C2AAD81B9A3181CE928B,
 				FCC930963EBE87E233E0EF7A,
+				DD16764EE041FC774E8492C0,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

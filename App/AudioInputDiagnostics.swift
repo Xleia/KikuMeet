@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import CryptoKit
 
 // The deadline and iteration limit are independent. Every suspension is cancellable.
 enum InputWait {
@@ -34,6 +35,23 @@ struct WiredSelection: Equatable, Sendable {
     let device: AudioPortInfo
     let profile: InputProfile
     var gain = InputGain()
+
+    func verified(by info: AudioDiagnostics, sample: AudioSnapshot) -> Bool {
+        guard let expected = device.identity, expected.kind == .external,
+              info.kind == .external, info.requested == expected, info.matched, info.failure == nil,
+              sample.identity == expected, sample.metrics.sampledAt != nil, sample.metrics.wired?.gain == gain,
+              case .success = info.inventory.resolve(.external, required: expected) else { return false }
+        if let value = gain.device {
+            guard info.gainAdjustable, let actual = info.deviceGain, abs(actual - value) <= 0.01 else { return false }
+        }
+        return true
+    }
+}
+
+extension WiredGainStore {
+    init?(device: AudioPortInfo, defaults: UserDefaults) {
+        self.init(device: device, defaults: defaults) { Data(SHA256.hash(data: $0)).base64EncodedString() }
+    }
 }
 
 extension AudioPort {
@@ -247,6 +265,12 @@ struct AudioDiagnostics: Sendable {
             throw AppFailure("无法确认设备增益，请重新测试。")
         }
         return actual
+    }
+
+    func restoreDeviceGain() throws {
+        guard let originalGain else { throw AppFailure("无法确认初始增益，请重新测试。") }
+        let actual = try setDeviceGain(originalGain)
+        guard abs(actual - originalGain) <= 0.01 else { throw AppFailure("设备未恢复初始增益，请重新测试。") }
     }
 
     func running() {

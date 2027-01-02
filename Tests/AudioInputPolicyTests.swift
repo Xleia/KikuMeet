@@ -53,6 +53,37 @@ final class AudioInputPolicyTests: XCTestCase {
         AudioPortInfo(name: "Same name", rawType: "fixture", type: type, uid: id)
     }
 
+    func testRememberedGainIsScopedToValidExternalUIDAndPort() throws {
+        let suite = "gain-tests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func store(_ device: AudioPortInfo) -> WiredGainStore? {
+            WiredGainStore(device: device, defaults: defaults) { $0.base64EncodedString() }
+        }
+        XCTAssertNil(store(port(.builtIn)))
+        XCTAssertNil(store(port(.unsupported)))
+        XCTAssertNil(store(port(.line, " ")))
+        let first = try XCTUnwrap(store(port(.usb)))
+        let second = try XCTUnwrap(store(port(.usb, "B")))
+        XCTAssertTrue(first.load().remember)
+        XCTAssertNil(first.load().gain)
+        let gain = InputGain(device: 0.3, reductionDB: 8)
+        first.save(gain, remember: true)
+        let renamed = AudioPortInfo(name: "Renamed", rawType: "fixture", type: .usb, uid: "A")
+        XCTAssertEqual(store(renamed)?.load().gain, gain)
+        XCTAssertNil(store(port(.line))?.load().gain)
+        XCTAssertNil(second.load().gain)
+        second.save(InputGain(reductionDB: 12), remember: true)
+        first.save(gain, remember: false)
+        XCTAssertFalse(try XCTUnwrap(store(renamed)).load().remember)
+        XCTAssertNil(first.load().gain)
+        first.save(gain, remember: true)
+        first.save(InputGain(), remember: true)
+        XCTAssertNil(first.load().gain)
+        XCTAssertTrue(first.load().remember)
+        XCTAssertEqual(second.load().gain, InputGain(reductionDB: 12))
+    }
+
     func testExternalAlwaysRequiresExplicitChoiceEvenWithOnePort() throws {
         for type in [AudioPort.usb, .headset, .line] {
             let device = port(type)

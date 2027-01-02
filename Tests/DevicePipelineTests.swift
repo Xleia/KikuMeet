@@ -70,6 +70,66 @@ final class DevicePipelineTests: XCTestCase {
         XCTAssertEqual(live.inputGain, InputGain())
     }
 
+    @MainActor func testPickerMemoryAndResetNeverAuthorizeOrCommitUntestedChanges() async throws {
+        let suite = "picker-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let port = AudioPortInfo(name: "fixture", rawType: "usb", type: .usb, uid: "fixture-uid")
+        let saved = InputGain(device: 0.3, reductionDB: 8)
+        let store = try XCTUnwrap(WiredGainStore(device: port, defaults: defaults))
+        store.save(saved, remember: true)
+        let meter = MeetingModel(defaults: defaults)
+        meter.switchMode(.meter)
+        meter.selectWiredDevice(port)
+        XCTAssertEqual(meter.savedWiredGain, saved)
+        XCTAssertEqual(meter.inputGain, saved)
+        XCTAssertFalse(meter.authorized)
+        meter.resetWiredGain()
+        XCTAssertEqual(meter.inputGain, InputGain())
+        XCTAssertNil(meter.verifiedWiredSelection)
+        XCTAssertFalse(meter.confirmWiredSelection { _ in XCTFail("No test sample"); return true })
+        XCTAssertEqual(store.load().gain, saved)
+        let home = MeetingModel(defaults: defaults)
+        home.selectWiredDevice(port)
+        XCTAssertEqual(home.inputGain, saved)
+        XCTAssertTrue(home.chooseWired(try XCTUnwrap(meter.wiredSelection)))
+        XCTAssertEqual(home.inputGain, InputGain())
+        XCTAssertFalse(home.authorized)
+        store.save(saved, remember: false)
+        meter.selectWiredDevice(port)
+        XCTAssertFalse(meter.rememberWiredGain)
+        XCTAssertEqual(meter.inputGain, InputGain())
+        XCTAssertFalse(defaults.dictionaryRepresentation().keys.contains { $0.contains(port.uid) })
+    }
+
+    func testHandoffRequiresFreshGainSampleAndUniqueMatchingRoute() {
+        let port = AudioPortInfo(name: "fixture", rawType: "usb", type: .usb, uid: "input")
+        let gain = InputGain(device: 0.3, reductionDB: 8)
+        let choice = WiredSelection(device: port, profile: .measurement, gain: gain)
+        var info = AudioDiagnostics()
+        info.kind = .external
+        info.actual = [port]
+        info.requested = port.identity
+        info.inventory = AudioInventory(ports: [port])
+        info.gainAdjustable = true
+        info.deviceGain = gain.device
+        var sample = AudioSnapshot(identity: port.identity)
+        XCTAssertFalse(choice.verified(by: info, sample: sample))
+        sample.metrics.sample(rms: -25, peak: -6, uptime: 1)
+        sample.metrics.wired = WiredLevels(gain: gain, processedRMS: -33, processedPeak: -14,
+                                           recentPeak: -6, fullScaleRisk: false)
+        XCTAssertTrue(choice.verified(by: info, sample: sample))
+        XCTAssertFalse(WiredSelection(device: port, profile: .measurement).verified(by: info, sample: sample))
+        info.deviceGain = 0.7
+        XCTAssertFalse(choice.verified(by: info, sample: sample))
+        info.deviceGain = gain.device
+        info.inventory = AudioInventory(ports: [port, port])
+        XCTAssertFalse(choice.verified(by: info, sample: sample))
+        info.inventory = AudioInventory(ports: [port])
+        info.actual = []
+        XCTAssertFalse(choice.verified(by: info, sample: sample))
+    }
+
     @MainActor func testProbeCancelledBeforeOpeningCannotAuthorizeOrResume() async {
         let meter = MeetingModel()
         meter.switchMode(.meter)

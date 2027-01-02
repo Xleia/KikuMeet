@@ -6,34 +6,44 @@ struct MeterTool: View {
     let apply: (WiredSelection) -> Bool
     @StateObject private var meter = MeetingModel()
     @State private var loaded = false
+    @State private var advanced = false
     @State private var handoffFailed = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
+    private var external: Bool { (loaded ? meter.kind : initial) == .external }
+
     var body: some View {
         NavigationStack {
-            Form {
-                sourceControls
-                if let error = meter.errorMessage {
-                    Text(error).foregroundStyle(.orange)
+            Group {
+                if external {
+                    WiredInputPicker(model: meter, advanced: $advanced, confirm: confirm, close: close)
+                        .toolbar(.hidden, for: .navigationBar)
+                } else {
+                    diagnosticsForm
+                        .navigationTitle("音源测试与诊断")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("关闭", action: close)
+                            }
+                        }
                 }
-                if meter.permissionStatus == .denied {
-                    Button("打开系统设置") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }
-                }
-                if meter.phase != .idle || meter.audio.identity != nil { levels }
-                AudioDiagnosticSections(model: meter, selectable: true)
             }
-            .navigationTitle("音源测试与诊断")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { meter.stop(); dismiss() }
-                }
+            .navigationDestination(isPresented: $advanced) {
+                diagnosticsForm.navigationTitle("高级设置").navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
             }
         }
+        .presentationDetents(external && !advanced ? [.fraction(0.83), .large] : [.large])
+        .presentationDragIndicator(external ? .visible : .automatic)
+        .alert("未能使用此设备", isPresented: $handoffFailed) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(meter.diagnostics.failure ?? "请确认会议已停止，再重新测试音源。")
+        }
+        .onChange(of: meter.kind) { _, _ in advanced = false }
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -45,6 +55,31 @@ struct MeterTool: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { meter.background() }
             if phase == .active { meter.foreground() }
+        }
+    }
+
+    private func close() {
+        meter.stop()
+        dismiss()
+    }
+
+    private func confirm() {
+        if meter.confirmWiredSelection(apply) { dismiss() } else { handoffFailed = true }
+    }
+
+    private var diagnosticsForm: some View {
+        Form {
+            sourceControls
+            if let error = meter.errorMessage {
+                Text(error).foregroundStyle(.orange)
+            }
+            if meter.permissionStatus == .denied {
+                Button("打开系统设置") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            }
+            if meter.phase != .idle || meter.audio.identity != nil { levels }
+            AudioDiagnosticSections(model: meter, selectable: true)
         }
     }
 
@@ -102,7 +137,7 @@ struct MeterTool: View {
                 if let wired = meter.audio.metrics.wired {
                     WiredMeterReadings(metrics: meter.audio.metrics, wired: wired)
                     if meter.phase == .running {
-                        WiredGainControls(model: meter)
+                        WiredAttenuation(model: meter)
                     }
                 } else {
                     Text("RMS \(meter.audio.level, specifier: "%.1f") dBFS · 峰值 \(meter.audio.metrics.peakDB, specifier: "%.1f") dBFS")
@@ -113,16 +148,10 @@ struct MeterTool: View {
                 if meter.audio.metrics.wired == nil && meter.audio.metrics.peakDB >= -1 {
                     Text("峰值接近上限，请降低输出音量。").foregroundStyle(.orange)
                 }
-                if let choice = meter.wiredSelection, meter.audio.identity == choice.device.identity,
-                   meter.audio.metrics.wired?.gain == choice.gain,
-                   meter.diagnostics.matched, meter.diagnostics.failure == nil, meter.errorMessage == nil {
-                    Button("使用此设备作为会议音源") {
-                        meter.stop()
-                        if apply(choice) { dismiss() } else { handoffFailed = true }
-                    }
+                if meter.verifiedWiredSelection != nil {
+                    Button("使用此设备作为会议音源", action: confirm)
                     Text("将停止测试并带回设备、配置和增益。开会时仍须授权。")
                         .font(.footnote).foregroundStyle(.secondary)
-                    if handoffFailed { Text("会议当前无法更换音源。").foregroundStyle(.orange) }
                 }
             } else { Text("尚无采样数据").foregroundStyle(.secondary) }
         }
@@ -154,32 +183,13 @@ struct WiredMeterReadings: View {
     }
 }
 
-private struct WiredGainControls: View {
+private struct WiredAttenuation: View {
     @ObservedObject var model: MeetingModel
-    @State private var draft: Double?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if model.diagnostics.gainAdjustable, let actual = model.diagnostics.deviceGain, (0...1).contains(actual) {
-                let percent = draft ?? Double(actual) * 100
-                LabeledContent("设备输入增益", value: "\(Int(percent.rounded()))%")
-                Slider(value: Binding(get: { percent }, set: { draft = $0 }), in: 0...100, step: 1,
-                       onEditingChanged: { editing in
-                    guard !editing, let value = draft else { return }
-                    draft = nil
-                    model.adjustWiredGain(InputGain(device: Float(value / 100), reductionDB: model.inputGain.reductionDB))
-                }).accessibilityLabel("设备输入增益")
-                Text("松手后显示系统回读值。保持电脑音量不变，重放同一段声音比较原始峰值。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if let previous = model.peakBeforeGainChange {
-                    LabeledContent("上次调节前原始峰值", value: String(format: "%.1f dBFS", previous))
-                        .font(.footnote)
-                }
-            } else {
-                LabeledContent("设备输入增益", value: "当前输入不可调")
-                Text("若原始输入过载，请降低电脑音量或单独衰减采集线的信号。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+        if let previous = model.peakBeforeGainChange {
+            LabeledContent("上次调节前原始峰值", value: String(format: "%.1f dBFS", previous))
+                .font(.footnote)
         }
         VStack(alignment: .leading, spacing: 6) {
             LabeledContent("软件衰减", value: "\(-model.inputGain.reductionDB) dB")
@@ -218,7 +228,8 @@ struct AudioDiagnosticSections: View {
             } header: {
                 Text("可用输入 · availableInputs")
             } footer: {
-                Text("序号只对应这次列表。UID 只显示有效性，不保存设备标识。")
+                Text(selectable ? "序号只对应这次列表。UID 只显示有效性，不保存原始标识。"
+                                : "序号只对应这次列表。UID 只显示有效性，不保存设备标识。")
             }
             routes
             session
@@ -239,7 +250,7 @@ struct AudioDiagnosticSections: View {
                     .font(.footnote).foregroundStyle(.secondary)
             } else if model.kind == .external && selectable {
                 Button {
-                    model.chooseWired(WiredSelection(device: device, profile: model.inputProfile))
+                    model.selectWiredDevice(device)
                 } label: {
                     Label(selected ? "已选择" : "选择此输入", systemImage: selected ? "checkmark.circle.fill" : "circle")
                         .frame(minHeight: 44)

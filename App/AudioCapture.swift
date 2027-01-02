@@ -107,7 +107,8 @@ private typealias GainControl = OSAllocatedUnfairLock<InputGain>
             let actual = try run.setDeviceGain(value)
             accepted = InputGain(device: actual, reductionDB: gain.reductionDB)
         } else {
-            accepted = InputGain(device: previous.device, reductionDB: gain.reductionDB)
+            if gain.device == nil, previous.device != nil { try run.restoreDeviceGain() }
+            accepted = gain
         }
         guard isAccepting, Self.matches(rule) else { throw AudioInputIssue.missingSelection }
         control.withLock { $0 = accepted }

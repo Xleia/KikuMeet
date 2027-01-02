@@ -24,6 +24,8 @@ import CoreMedia
     @Published private(set) var selectedDevice: AudioPortInfo?
     @Published private(set) var inputProfile: InputProfile = .measurement
     @Published private(set) var inputGain = InputGain()
+    @Published var rememberWiredGain = true
+    @Published private(set) var savedWiredGain: InputGain?
     @Published private(set) var peakBeforeGainChange: Double?
     @Published private(set) var diagnostics = AudioDiagnostics()
     var inputConfirmed: Bool { kind == .microphone || selectedDevice?.identity?.kind == .external }
@@ -129,6 +131,8 @@ import CoreMedia
     private func resetSelection(profile: InputProfile) {
         inputProfile = profile
         inputGain = InputGain()
+        rememberWiredGain = true
+        savedWiredGain = nil
         peakBeforeGainChange = nil
         selectedDevice = nil
         authorized = false
@@ -142,18 +146,57 @@ import CoreMedia
         guard mode == .meter, !busy, kind == .external, inputProfile != profile else { return }
         resetSelection(profile: profile)
     }
+
+    // Only a fresh user choice loads saved values. A handoff carries its own tested gain.
+    func selectWiredDevice(_ device: AudioPortInfo) {
+        chooseWired(WiredSelection(device: device, profile: inputProfile), loadSavedGain: true)
+    }
+
     @discardableResult
-    func chooseWired(_ selection: WiredSelection) -> Bool {
+    func chooseWired(_ selection: WiredSelection, loadSavedGain: Bool = false) -> Bool {
         guard !busy, !inBackground, selection.device.identity?.kind == .external else { return false }
+        let preference = WiredGainStore(device: selection.device, defaults: defaults)?.load()
         kind = .external
         inputProfile = selection.profile
-        inputGain = selection.gain
+        inputGain = loadSavedGain ? (preference?.gain ?? InputGain()) : selection.gain
         peakBeforeGainChange = nil
         selectedDevice = selection.device
         authorized = false
         errorMessage = nil
-        if mode == .meter { audio = AudioSnapshot() }
+        if mode == .meter {
+            audio = AudioSnapshot()
+            rememberWiredGain = preference?.remember ?? true
+            savedWiredGain = preference?.gain
+        }
         return true
+    }
+
+    var verifiedWiredSelection: WiredSelection? {
+        guard mode == .meter, !inBackground, phase == .running || phase == .idle,
+              errorMessage == nil, let choice = wiredSelection,
+              choice.verified(by: diagnostics, sample: audio) else { return nil }
+        return choice
+    }
+
+    func confirmWiredSelection(_ apply: (WiredSelection) -> Bool) -> Bool {
+        guard let choice = verifiedWiredSelection else { return false }
+        stop()
+        guard verifiedWiredSelection == choice, apply(choice) else { return false }
+        WiredGainStore(device: choice.device, defaults: defaults)?.save(choice.gain, remember: rememberWiredGain)
+        return true
+    }
+
+    func resetWiredGain() {
+        guard mode == .meter, kind == .external, !inBackground, selectedDevice != nil else { return }
+        if phase == .running {
+            adjustWiredGain(InputGain())
+        } else if !busy {
+            // A rejected preset must be recoverable without reopening it first.
+            inputGain = InputGain()
+            audio = AudioSnapshot()
+            peakBeforeGainChange = nil
+            errorMessage = nil
+        }
     }
 
     func adjustWiredGain(_ requested: InputGain) {

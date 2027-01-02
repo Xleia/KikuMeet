@@ -130,7 +130,7 @@ struct MeetingLobby: View {
                     ForEach(inventory.candidates(for: .external), id: \.uid) { port in
                         Divider()
                         Button {
-                            model.chooseWired(.init(device: port, profile: .measurement))
+                            model.selectWiredDevice(port)
                         } label: {
                             Label("选用 \(port.label)", systemImage: "checkmark.circle")
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
