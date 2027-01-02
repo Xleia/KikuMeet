@@ -21,6 +21,72 @@ private func sampleTranscript() -> Transcript {
 }
 
 final class LiveCommunicationTests: XCTestCase {
+    func testQuoteShowsEveryRequestAndQuestionInOneParagraph() {
+        let text = "お疲れ様です。調査の進捗を教えてください。いつ完了しますか？よろしくお願いします。"
+        let analysis = QuoteAnalysis(text: text, prior: [])
+        XCTAssertEqual(analysis.sentences.joined(), text)
+        XCTAssertEqual(analysis.targets, [1, 2])
+        XCTAssertEqual(analysis.preview, "調査の進捗を教えてください。いつ完了しますか？")
+        XCTAssertEqual(analysis.alignedTranslation("辛苦了。请说一下调查进展。什么时候能完成？拜托了。")?[2], "什么时候能完成？")
+        XCTAssertNil(analysis.alignedTranslation("辛苦了。请说一下进展和完成时间。"))
+        let lines = QuoteAnalysis(text: "状況は\nいつ終わりますか\nテストは完了しました。", prior: [])
+        XCTAssertEqual(lines.preview, "状況は。いつ終わりますか")
+    }
+
+    func testQuoteKeepsQualificationsAndIgnoresReportedQuestions() {
+        let text = "「今日ですか？」と聞かれました。田中さん。明日の17時までに。まだ公開しないでください。"
+        let analysis = QuoteAnalysis(text: text, prior: [])
+        XCTAssertEqual(analysis.targets, [3])
+        XCTAssertEqual(analysis.preview, "田中さん。明日の17時までに。まだ公開しないでください。")
+        let ambiguous = "お疲れ様です。確認中です。"
+        XCTAssertEqual(QuoteAnalysis(text: ambiguous, prior: []).preview, ambiguous)
+    }
+
+    func testEllipticalQuestionsRequireRelevantContext() {
+        let line = "ありがとうございます。原因は。"
+        XCTAssertEqual(QuoteAnalysis(text: line, prior: ["障害が起きました。"]).preview, "原因は。")
+        XCTAssertEqual(QuoteAnalysis(text: line, prior: ["今日は晴れです。"]).preview, line)
+        let next = QuoteAnalysis(text: "別件です。原因は。", prior: ["障害が起きました。"])
+        XCTAssertTrue(next.targets.isEmpty)
+        let deadline = QuoteAnalysis(text: "いつまで。", prior: ["テストの予定です。"])
+        XCTAssertEqual(deadline.targets, [0])
+    }
+
+    func testModelCanOnlyAddUncertainOriginalIndices() {
+        var quote = QuoteAnalysis(text: "お疲れ様です。資料を拝見できればと。進捗は？", prior: [])
+        XCTAssertEqual(quote.ambiguous, [1])
+        for invalid in ["[0]", "[1,5]", "[-1]", "1", "[]", "書き換えた文章"] {
+            quote.includeModelMatches(invalid)
+            XCTAssertEqual(quote.targets, [2])
+        }
+        quote.includeModelMatches("[1,1]")
+        XCTAssertEqual(quote.targets, [1,2])
+        XCTAssertEqual(quote.preview, "資料を拝見できればと。進捗は？")
+    }
+
+    func testNarrowingFocusKeepsAllQuestionsVisibleAndOneSelected() {
+        var quote = QuoteAnalysis(text: "進捗は？いつ終わりますか？", prior: [])
+        XCTAssertNil(quote.focus)
+        quote.toggle(0)
+        quote.toggle(1)
+        quote.toggle(9)
+        XCTAssertEqual(quote.focus, "いつ終わりますか？")
+        XCTAssertEqual(quote.preview, "進捗は？いつ終わりますか？")
+        quote.toggle(0)
+        XCTAssertNil(quote.focus)
+    }
+
+    func testQuoteLayoutOnlyGrowsVerticallyInPortrait() {
+        for side in [true, false] {
+            let normal = MeetingLayoutPolicy.captionShare(side: side, expanded: false, quoting: true)
+            let full = MeetingLayoutPolicy.captionShare(side: side, expanded: false, quoting: true, fullQuote: true)
+            if side { XCTAssertEqual(normal, full) }
+            else { XCTAssertLessThan(full, normal) }
+            XCTAssertEqual(MeetingLayoutPolicy.captionShare(side: side, expanded: true, quoting: true),
+                           MeetingLayoutPolicy.captionShare(side: side, expanded: true))
+        }
+    }
+
     func testEightGenerationPathsAndBounds() {
         for online in [false, true] {
             XCTAssertEqual(LiveAction.decide(answering: false, input: " \n", online: online), .disabled)
@@ -127,11 +193,76 @@ final class LiveCommunicationTests: XCTestCase {
 private actor RequestLog {
     private(set) var choices = 0
     private(set) var singles: [ExpressionRequest] = []
+    private(set) var targets: [String] = []
+    private(set) var analyses = 0
+    func identify() -> String { analyses += 1; return "[1]" }
+    func answer(_ text: String) -> String { targets.append(text); return sampleChoices }
     func record(_ request: ExpressionRequest) { singles.append(request) }
     func options() -> String { choices += 1; return sampleChoices }
 }
 
 final class LiveConversationTests: XCTestCase {
+    @MainActor func testQuoteFocusAffectsBothRequestsAndKeepsDraftAndOriginalContext() async throws {
+        let log = RequestLog()
+        let conversation = LiveConversation(services: .init(generate: { request, _, _ in
+            await log.record(request)
+            return "確認しています。"
+        }, backTranslate: { _ in "正在确认。" }, live: { request, _, _ in
+            await log.answer(request.text)
+        }))
+        var rows = sampleTranscript()
+        let text = "お疲れ様です。進捗は？いつ終わりますか？"
+        let id = rows.segments[6].id
+        _ = rows.correct(rows.segments[6], to: text)
+        conversation.resume()
+        conversation.setGrants(speech: true, captions: false)
+        conversation.draft = "普通草稿"
+        conversation.quote(try XCTUnwrap(rows.row(id: id)), in: rows)
+        conversation.quoteExpanded = true
+        conversation.toggleTarget(1)
+        let config = ExpressionConfig(enabled: true)
+        await conversation.generate(config: config, speed: .balanced, custom: [])?.value
+        let sent = await log.targets
+        XCTAssertEqual(sent, ["いつ終わりますか？"])
+        XCTAssertFalse(conversation.quoteExpanded)
+        XCTAssertTrue(conversation.page.showingOptions)
+        conversation.draft = "还在确认"
+        await conversation.generate(config: config, speed: .balanced, custom: [])?.value
+        let requests = await log.singles
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.purpose, .directAnswer("いつ終わりますか？"))
+        XCTAssertEqual(request.context.captions.count, 5)
+        XCTAssertEqual(request.context.captions.last, text)
+        conversation.toggleTarget(1)
+        XCTAssertNil(conversation.page.result)
+        XCTAssertEqual(conversation.draft, "还在确认")
+        conversation.closeQuestion()
+        XCTAssertEqual(conversation.draft, "普通草稿")
+    }
+
+    @MainActor func testDeviceJudgmentRequiresGrantAndNeverCallsRelayOnExpand() async throws {
+        let log = RequestLog()
+        let conversation = LiveConversation(services: .init(live: { _, _, _ in
+            await log.options()
+        }, identifyQuestions: { _, _ in await log.identify() }))
+        var rows = sampleTranscript()
+        _ = rows.correct(rows.segments[1], to: "お疲れ様です。仕様書を拝見できればと。")
+        conversation.resume()
+        conversation.quote(rows.segments[1], in: rows)
+        conversation.quoteExpanded = true
+        XCTAssertEqual(conversation.page.analysis?.targets, [])
+        let before = await log.analyses
+        XCTAssertEqual(before, 0)
+        conversation.setGrants(speech: true, captions: false)
+        for _ in 0..<100 {
+            if conversation.page.analysis?.targets == [1] { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(conversation.page.analysis?.preview, "仕様書を拝見できればと。")
+        let relayCalls = await log.choices
+        XCTAssertEqual(relayCalls, 0)
+    }
+
     @MainActor func testExplicitGenerationSelectionCacheAndOrdinaryDraftRestoration() async throws {
         let log = RequestLog()
         let services = ExpressionServices(generate: { request, _, _ in

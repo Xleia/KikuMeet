@@ -19,6 +19,9 @@ struct ExpressionServices: Sendable {
     var live: @Sendable (LiveRequest, ExpressionConfig, ExpressionSpeed) async throws -> String = {
         try await RelayClient.shared.live($0, config: $1, speed: $2)
     }
+    var identifyQuestions: @Sendable (QuoteAnalysis, [String]) async throws -> String = {
+        try await AppleReplies.identifyQuestions($0, prior: $1)
+    }
 
     func limited(_ request: ExpressionRequest, config: ExpressionConfig, speed: ExpressionSpeed) async throws -> String {
         try await withThrowingTaskGroup(of: String.self) { group in

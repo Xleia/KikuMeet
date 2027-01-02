@@ -6,6 +6,7 @@ import Combine
 @MainActor final class LiveConversation: ObservableObject {
     struct Page {
         var question: LockedQuestion?
+        var analysis: QuoteAnalysis?
         var draft = ""
         var options: [ReplyOption] = []
         var selected: ReplyOption?
@@ -23,12 +24,14 @@ import Combine
     @Published private(set) var backError = false
     @Published var browsing = false
     @Published var expanded = false
+    @Published var quoteExpanded = false
 
     private var ordinary = Page()
     private var drafts: [UUID: String] = [:]
     private var requestID: UUID?
     private var job: Task<Void, Never>?
     private var backJob: Task<Void, Never>?
+    private var identification: Task<Void, Never>?
     private let services: ExpressionServices
 
     init(services: ExpressionServices) { self.services = services }
@@ -46,10 +49,12 @@ import Combine
     var cancelEnhancements: (() -> Void)?
 
     func setGrants(speech: Bool, captions: Bool) {
+        let newlyAllowed = speech && !speechAllowed
         if speechAllowed && !speech { cancel(); backTranslateIfNeeded() }
         if !captions { cancelEnhancements?() }
         speechAllowed = speech
         captionsAllowed = captions
+        if newlyAllowed { identifyQuestionsIfNeeded() }
     }
 
     func reset() {
@@ -59,6 +64,7 @@ import Combine
         drafts.removeAll()
         history.removeAll()
         expanded = false
+        quoteExpanded = false
         browsing = false
     }
 
@@ -75,6 +81,8 @@ import Combine
     }
 
     func cancel() {
+        identification?.cancel()
+        identification = nil
         job?.cancel()
         job = nil
         requestID = nil
@@ -104,7 +112,38 @@ import Combine
         cancel()
         if let old = page.question { drafts[old.id] = page.draft }
         else { ordinary = page }
-        page = Page(question: question, draft: drafts[row.id] ?? "")
+        open(question, draft: drafts[row.id] ?? "")
+    }
+
+    private func open(_ question: LockedQuestion, draft: String) {
+        quoteExpanded = false
+        let analysis = QuoteAnalysis(text: question.text, prior: question.prior)
+        page = Page(question: question, analysis: analysis, draft: draft)
+        identifyQuestionsIfNeeded()
+    }
+
+    // No relay on quote/expand. Only the device model may add uncertain matches.
+    private func identifyQuestionsIfNeeded() {
+        guard enabled, speechAllowed, !working, page.result == nil, page.options.isEmpty,
+              let question = page.question, let analysis = page.analysis,
+              !analysis.ambiguous.isEmpty, question.text.count <= 1200,
+              analysis.sentences.count <= 24 else { return }
+        identification?.cancel()
+        identification = Task { [weak self, services] in
+            guard !Task.isCancelled,
+                  let ids = try? await services.identifyQuestions(analysis, question.prior),
+                  !Task.isCancelled, let self, self.speechAllowed, self.enabled,
+                  self.page.question == question else { return }
+            self.page.analysis?.includeModelMatches(ids)
+        }
+    }
+
+    func toggleTarget(_ index: Int) {
+        guard enabled, !working, var analysis = page.analysis else { return }
+        analysis.toggle(index)
+        guard analysis != page.analysis else { return }
+        cancel()
+        page = Page(question: page.question, analysis: analysis, draft: page.draft)
     }
 
     func reconcile(_ transcript: Transcript) {
@@ -112,7 +151,7 @@ import Combine
         if let row = transcript.row(id: old.id) {
             if LockedQuestion(row, in: transcript) != old {
                 cancel()
-                page = Page(question: LockedQuestion(row, in: transcript), draft: page.draft)
+                open(LockedQuestion(row, in: transcript), draft: page.draft)
                 note = "引用内容已更新，请核对后重新生成。"
             }
         } else {
@@ -124,6 +163,7 @@ import Combine
     func closeQuestion() {
         guard let question = page.question else { return }
         cancel()
+        quoteExpanded = false
         drafts[question.id] = page.draft
         page = ordinary
         ordinary = Page()
@@ -194,8 +234,16 @@ import Combine
             note = "AI 未开启，请输入自己的想法后使用本地翻译。"
             return nil
         }
-        let context = LiveRequest.context(input: source + "\n" + (question?.text ?? ""),
-                                          prior: question?.prior ?? [], custom: custom)
+        quoteExpanded = false
+        let focus = page.analysis?.focus
+        let target = focus ?? question?.text
+        var prior = question?.prior ?? []
+        if focus != nil, let question {
+            // Keep conditions and names from the same caption as context, within the existing limit.
+            prior = Array(prior.suffix(4)) + [question.text]
+        }
+        let context = LiveRequest.context(input: source + "\n" + (target ?? ""),
+                                          prior: prior, custom: custom)
         let id = UUID()
         requestID = id
         working = true
@@ -209,8 +257,8 @@ import Combine
                 }
             }
             do {
-                if action == .choices, let question {
-                    let request = LiveRequest(purpose: .choices, text: question.text, context: context)
+                if action == .choices, let target {
+                    let request = LiveRequest(purpose: .choices, text: target, context: context)
                     let raw = try await services.live(request, config, speed)
                     let list = try LiveRequest.options(raw)
                     guard self?.requestID == id, !Task.isCancelled else { return }
@@ -222,7 +270,7 @@ import Combine
                 }
                 if action == .single {
                     let request = ExpressionRequest(input: source, style: .natural, previous: previous,
-                        edit: rewrite ? .rephrase : nil, purpose: question.map { .directAnswer($0.text) } ?? .expression,
+                        edit: rewrite ? .rephrase : nil, purpose: target.map { .directAnswer($0) } ?? .expression,
                         context: context)
                     let japanese = try await services.limited(request, config: config, speed: speed)
                     guard self?.requestID == id, !Task.isCancelled else { return }

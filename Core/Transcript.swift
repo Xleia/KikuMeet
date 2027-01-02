@@ -487,7 +487,8 @@ enum MeetingLayoutPolicy {
         width >= 500 && width > height
     }
 
-    static func captionShare(side: Bool, expanded: Bool) -> CGFloat {
+    static func captionShare(side: Bool, expanded: Bool, quoting: Bool = false, fullQuote: Bool = false) -> CGFloat {
+        if quoting && !expanded { return side ? 0.62 : (fullQuote ? 0.38 : 0.48) }
         if side { return expanded ? 0.35 : 0.65 }
         return expanded ? 0.30 : 0.60
     }

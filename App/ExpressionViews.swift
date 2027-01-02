@@ -79,9 +79,10 @@ struct SpeakingPane: View {
     @ObservedObject var writer: ExpressionModel
     let wide: Bool
     let typing: Bool
+    let quoteTranslation: String?
+    let roomy: Bool
     @AppStorage("v022.customGlossary") private var glossary = Data()
     @State private var composing = false
-    @State private var fullQuote = false
     @State private var scroll = ScrollPosition(edge: .top)
 
     private func hideKeyboard() {
@@ -130,44 +131,54 @@ struct SpeakingPane: View {
         }.frame(minHeight: 44)
     }
 
-    private func question(_ text: String) -> some View {
-        HStack(spacing: 2) {
-            Button { fullQuote.toggle() } label: {
-                Text(verbatim: text).font(.subheadline).foregroundStyle(.primary)
-                    .lineLimit(fullQuote && !typing ? nil : 2)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .multilineTextAlignment(.leading)
-            }.accessibilityHint("展开或折叠日语原文")
-            icon("xmark", "退出回答并恢复草稿") { hideKeyboard(); live.closeQuestion() }
-        }.padding(.leading, 8)
-            .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(alignment: .leading) { Capsule().fill(accent).frame(width: 3).padding(.vertical, 6) }
+    @ViewBuilder private var quote: some View {
+        if let analysis = live.page.analysis {
+            QuoteCard(live: live, analysis: analysis, translation: quoteTranslation,
+                      compact: typing, wide: wide, dismissKeyboard: hideKeyboard)
+        }
+    }
+
+    private var answerForm: Bool {
+        live.answering && live.enabled && !live.browsing && !live.expanded && roomy &&
+            !typing && live.page.result == nil && !live.page.showingOptions
+    }
+
+    private var submit: some View {
+        Button {
+            if live.working { live.cancel() } else { generate() }
+        } label: {
+            if answerForm {
+                Label(live.working ? "取消生成" : "生成日语回答",
+                      systemImage: live.working ? "stop.fill" : "sparkles")
+                    .font(.headline).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(brand, in: RoundedRectangle(cornerRadius: 11))
+            } else {
+                Image(systemName: live.working ? "stop.fill" : "arrow.up")
+                    .font(.headline).foregroundStyle(.white).frame(width: 36,height: 36)
+                    .background(brand, in: Circle()).frame(width: 44,height: 44)
+            }
+        }.accessibilityLabel(live.working ? "取消生成" : (answerForm ? "生成日语回答" : "生成"))
+            .disabled(!live.working && (!live.canSend || composing))
+            .opacity(live.working || live.canSend && !composing ? 1 : 0.45)
     }
 
     private var editor: some View {
         HStack(spacing: 2) {
             ZStack(alignment: .leading) {
                 if live.page.draft.isEmpty {
-                    Text(live.answering ? "补充想法（可选）" : "输入中文")
+                    Text(live.answering ? (live.speechAllowed ? "补充想法（可选）" : "输入你的想法") : "输入中文")
                         .font(.subheadline).padding(.leading, 5).foregroundStyle(.secondary).allowsHitTesting(false)
                 }
                 DraftEditor(text: $live.draft,
                             submitted: live.page.result?.input, composing: $composing)
-            }.frame(height: typing ? 50 : 44)
+            }.frame(height: typing ? 50 : (answerForm && !wide ? 62 : 44))
             if typing {
                 icon("keyboard.chevron.compact.down","收起键盘") { hideKeyboard() }
             } else if !live.page.draft.isEmpty {
                 icon("xmark.circle","清空输入") { live.edit("") }
             }
-            Button {
-                if live.working { live.cancel() } else { generate() }
-            } label: {
-                Image(systemName: live.working ? "stop.fill" : "arrow.up")
-                    .font(.headline).foregroundStyle(.white).frame(width: 36,height: 36)
-                    .background(brand, in: Circle()).frame(width: 44,height: 44)
-            }.accessibilityLabel(live.working ? "取消生成" : "生成")
-                .disabled(!live.working && (!live.canSend || composing))
-                .opacity(live.working || live.canSend && !composing ? 1 : 0.45)
+            if !answerForm { submit }
         }.padding(3).background(surface, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(typing ? 0.75 : 0.28)))
     }
@@ -230,7 +241,7 @@ struct SpeakingPane: View {
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                if !live.expanded, let quote = live.page.question { question(quote.text) }
+                if !live.expanded { quote }
                 if live.working {
                     ProgressView("正在生成…").font(.subheadline)
                 }
@@ -241,35 +252,41 @@ struct SpeakingPane: View {
                     choices
                 } else if let item = live.page.result {
                     reading(item)
-                } else if !live.working && live.note == nil {
+                } else if !live.working && live.note == nil && !(answerForm && live.speechAllowed) {
                     Text(live.answering ? (live.speechAllowed ? "直接生成三个回答，或输入自己的想法。" : "请输入自己的想法，或点顶部 AI 开启发言与回答。") : "输入中文，生成日语表达。")
                         .font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, wide && answerForm ? 0 : 4)
         }.scrollPosition($scroll)
     }
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: wide && answerForm ? 2 : 3) {
             if !typing || !wide { title }
             if live.browsing { history }
             else {
                 if typing {
-                    if let quote = live.page.question { question(quote.text) }
+                    quote
                     Spacer(minLength: 0)
                 } else { content }
                 if !live.expanded && live.enabled {
+                    if answerForm {
+                        Text("你的回答").font(.subheadline.bold())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if live.input.count > 300 {
                         Text("最多 300 字，当前 \(live.input.count) 字").font(.caption).foregroundStyle(.red)
                     }
                     editor
+                    if answerForm { submit.padding(.top, wide ? 2 : 6) }
                 }
             }
         }
         .padding(.horizontal, wide ? 10 : 16).padding(.bottom, typing ? 4 : 8)
         .buttonStyle(.plain)
         .onChange(of: live.enabled) { _, enabled in if !enabled { hideKeyboard() } }
-        .onChange(of: live.page.question) { _, _ in fullQuote = false; scroll.scrollTo(edge: .top) }
+        .onChange(of: live.page.question) { _, _ in scroll.scrollTo(edge: .top) }
+        .onChange(of: live.quoteExpanded) { _, _ in scroll.scrollTo(edge: .top) }
         .onChange(of: live.page.result?.id) { _, _ in scroll.scrollTo(edge: .top) }
         .onChange(of: live.page.showingOptions) { _, _ in scroll.scrollTo(edge: .top) }
     }

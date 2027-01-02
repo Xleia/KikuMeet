@@ -152,6 +152,12 @@ struct MeetingView: View {
         }
     }
 
+    private var quoteTranslation: String? {
+        guard let quote = live.page.question, let row = model.transcript.row(id: quote.id),
+              row.revision == quote.revision, case .translated(let text) = row.translation else { return nil }
+        return text
+    }
+
     private func room(wide: Bool) -> some View {
         let typing = keyboard && tool == nil && model.correction == nil && !live.expanded
         return VStack(spacing: 0) {
@@ -167,7 +173,9 @@ struct MeetingView: View {
             GeometryReader { area in
                 let side = wide
                 let length = side ? area.size.width : area.size.height
-                let fraction = MeetingLayoutPolicy.captionShare(side: side, expanded: live.expanded)
+                let quoting = live.answering && !live.browsing && !typing && !live.expanded
+                let fraction = MeetingLayoutPolicy.captionShare(side: side, expanded: live.expanded,
+                                                                 quoting: quoting, fullQuote: live.quoteExpanded)
                 let part = max(0, min((length - 1) * fraction, length - (side ? 230 : typing ? 136 : 164)))
                 let layout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
                 layout {
@@ -175,7 +183,9 @@ struct MeetingView: View {
                         .frame(width: side ? part : nil, height: side ? nil : part)
                     Rectangle().fill(Color.secondary.opacity(0.18))
                         .frame(width: side ? 1 : nil, height: side ? nil : 1)
-                    SpeakingPane(live: live, writer: writer, wide: side, typing: typing)
+                    SpeakingPane(live: live, writer: writer, wide: side, typing: typing,
+                                 quoteTranslation: quoteTranslation,
+                                 roomy: (side ? area.size.height : length - part - 1) >= 300)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(accent.opacity(0.045))
                 }
