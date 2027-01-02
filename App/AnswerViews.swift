@@ -46,12 +46,12 @@ struct CaptionStream: View {
                 }
                 ForEach(model.transcript.segments.reversed()) { row in
                     VStack(alignment: .leading, spacing: 0) {
-                        pauses(after: row.id)
+                        interruptedCaptions(after: row.id)
                         CaptionLine(row: row, latest: row.id == newest && partial.isEmpty,
                                     selected: $selected, model: model, live: live, ended: ended)
                     }.id(row.id)
                 }
-                pauses(after: nil)
+                interruptedCaptions(after: nil)
             }.scrollTargetLayout()
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .padding(.bottom, following ? 0 : 54)
@@ -63,7 +63,7 @@ struct CaptionStream: View {
         .onChange(of: newest) { _, _ in followIfNeeded() }
         .onChange(of: partial) { _, _ in followIfNeeded() }
         .overlay {
-            if newest == nil && partial.isEmpty && model.timeline.pauseCount == 0 {
+            if newest == nil && partial.isEmpty && model.timeline.captionMarkers(after: nil, ended: ended).isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "waveform").font(.title).foregroundStyle(accent)
                     Text(model.phase == .running ? "正在收音，等待发言" : "没有定稿字幕")
@@ -88,10 +88,12 @@ struct CaptionStream: View {
     private func followIfNeeded() {
         if following { position.scrollTo(edge: .top) }
     }
-    private func pauses(after id: UUID?) -> some View {
-        ForEach(model.timeline.markers(after: id).reversed()) { marker in
+    private func interruptedCaptions(after id: UUID?) -> some View {
+        ForEach(model.timeline.captionMarkers(after: id, ended: ended).reversed()) { marker in
             VStack(alignment: .leading) {
-                Label(marker.reason ?? "暂停", systemImage: "pause.circle")
+                if ended, let reason = marker.reason {
+                    Label(reason, systemImage: "exclamationmark.circle")
+                }
                 if !marker.unfinished.isEmpty { Text("未定稿 · \(marker.unfinished)") }
             }.font(.footnote).foregroundStyle(.secondary).padding(10)
         }

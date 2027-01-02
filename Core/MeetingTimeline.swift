@@ -39,4 +39,10 @@ struct MeetingTimeline: Sendable {
         pauseCount += 1
     }
     func markers(after rowID: UUID?) -> [Pause] { pauses[rowID] ?? [] }
+
+    /// Live pause status and interruption reasons already appear in the header.
+    /// Keep interrupted speech readable, and preserve diagnostics in the recap.
+    func captionMarkers(after rowID: UUID?, ended: Bool) -> [Pause] {
+        markers(after: rowID).filter { !$0.unfinished.isEmpty || (ended && $0.reason != nil) }
+    }
 }

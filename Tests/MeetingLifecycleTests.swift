@@ -61,6 +61,7 @@ final class MeetingLifecycleTests: XCTestCase {
         timeline.pause(at: 15, reason: nil, transcript: rows)
         XCTAssertEqual(timeline.pauseCount, 1)
         XCTAssertEqual(timeline.markers(after: nil).first?.unfinished, "まだ")
+        XCTAssertEqual(timeline.captionMarkers(after: nil, ended: false).map(\.unfinished), ["まだ"])
         XCTAssertEqual(timeline.markers(after: nil).first?.elapsed, 2)
         XCTAssertTrue(rows.provisional.isEmpty)
         XCTAssertTrue(rows.segments.isEmpty)
@@ -70,6 +71,27 @@ final class MeetingLifecycleTests: XCTestCase {
         _ = rows.accept(event(second, "次", final: false), elapsed: 2.5)
         XCTAssertEqual(rows.timing.previewIntervals.totalCount, 0)
         XCTAssertEqual(timeline.elapsed(at: 201), 3)
+    }
+
+    func testRepeatedSilentPausesDoNotCreateCaptionRows() throws {
+        var rows = Transcript(), timeline = MeetingTimeline()
+        let run = rows.begin()
+        for time in [0.0, 10.0, 20.0] {
+            timeline.start(at: time)
+            timeline.pause(at: time + 2, reason: nil, transcript: rows)
+        }
+        XCTAssertTrue(timeline.captionMarkers(after: nil, ended: false).isEmpty)
+        XCTAssertTrue(timeline.captionMarkers(after: nil, ended: true).isEmpty)
+        XCTAssertEqual(timeline.markers(after: nil).count, 3)
+        XCTAssertEqual(timeline.pauseCount, 3)
+        XCTAssertEqual(timeline.resumeCount, 2)
+        XCTAssertEqual(timeline.elapsed(at: 99), 6)
+
+        timeline.start(at: 100)
+        let token = try XCTUnwrap(rows.accept(event(run)))
+        timeline.pause(at: 102, reason: "音源断开", transcript: rows)
+        XCTAssertTrue(timeline.captionMarkers(after: token.segment, ended: false).isEmpty)
+        XCTAssertEqual(timeline.captionMarkers(after: token.segment, ended: true).first?.reason, "音源断开")
     }
 
     func testRepeatedBreaksAndLongSilencesKeepHistoryInOrder() throws {
@@ -83,6 +105,7 @@ final class MeetingLifecycleTests: XCTestCase {
             rows.pauseRecognition()
             XCTAssertTrue(rows.complete(token, .translated("确认")))
             XCTAssertEqual(timeline.markers(after: token.segment).count, 1)
+            XCTAssertTrue(timeline.captionMarkers(after: token.segment, ended: false).isEmpty)
             run = UUID()
             rows.resumeRecognition(run, elapsed: timeline.elapsed(at: time + 100))
         }

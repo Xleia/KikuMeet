@@ -165,9 +165,7 @@ struct MeetingView: View {
             Divider()
             if let message = model.errorMessage ?? model.aiNotice {
                 notice(message)
-            } else if model.phase == .paused {
-                notice("已暂停收音，点继续后重新核对原音源。")
-            } else if !model.translationStatus.isReady && !typing {
+            } else if model.phase != .paused && model.phase != .pausing && !model.translationStatus.isReady && !typing {
                 notice("日中翻译资源未就绪，日语字幕仍会保留。")
             }
             GeometryReader { area in
@@ -228,7 +226,7 @@ struct MeetingView: View {
         let external = model.kind == .external
         return HStack(spacing: wide ? 12 : 8) {
             HStack(spacing: 5) {
-                InputLevel(metrics: model.audio.metrics, running: running, wide: wide)
+                InputLevel(metrics: model.audio.metrics, phase: model.phase, wide: wide)
                 if !wide {
                     Text(running ? "收音中" : model.status)
                         .foregroundStyle(running ? accent : Color.secondary)
@@ -291,12 +289,17 @@ struct MeetingLogo: View {
 
 private struct InputLevel: View {
     let metrics: AudioMetrics
-    let running: Bool
+    let phase: MeetingModel.Phase
     let wide: Bool
     var body: some View {
+        let running = phase == .running
+        let paused = phase == .paused || phase == .pausing
         let level = running ? min(1.0, max(0.0,(metrics.rmsDB + 62) / 54)) : 0
         Group {
-            if wide {
+            if wide && paused {
+                Image(systemName: "pause.circle.fill").font(.body)
+                    .foregroundStyle(.orange).frame(width: 20.5)
+            } else if wide {
                 let heights: [Double] = [7, 15, 11, 19, 8]
                 HStack(spacing: 2) {
                     ForEach(0..<5, id: \.self) { i in
@@ -304,10 +307,11 @@ private struct InputLevel: View {
                     }
                 }.foregroundStyle(running ? accent : Color.secondary)
             } else {
-                Circle().fill(running ? Color.green : Color.secondary)
+                Circle().fill(paused ? Color.orange : (running ? Color.green : Color.secondary))
                     .frame(width: 9, height: 9).scaleEffect(CGFloat(0.85 + level * 0.35))
             }
         }.accessibilityElement(children: .ignore)
-            .accessibilityLabel(running ? "音量 \(Int(metrics.rmsDB)) 分贝" : "收音已停止")
+            .accessibilityLabel(running ? "音量 \(Int(metrics.rmsDB)) 分贝" : (paused ? phase.rawValue : "收音已停止"))
+            .accessibilityHidden(!wide && !running)
     }
 }
