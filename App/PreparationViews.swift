@@ -11,51 +11,98 @@ struct MeetingLobby: View {
     let back: () -> Void
     @State private var inventory = AudioInventory(ports: nil)
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private func refresh() {
         inventory = AudioInventory(ports: AVAudioSession.sharedInstance().availableInputs?.map { AudioPortInfo($0) })
     }
     private var source: String {
         if model.kind == .microphone { return "手机麦克风 · 练习" }
-        if let device = model.selectedDevice { return device.name + " · 启动时复核" }
+        if let device = model.selectedDevice { return device.name }
         let count = inventory.candidates(for: .external).count
         return count == 0 ? "检测并选择外接设备" : "发现 \(count) 个有线输入，待确认"
     }
+    private var header: some View {
+        HStack(spacing: 12) {
+            MeetingLogo()
+            Spacer(minLength: 0)
+            Button { tool = .archive } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("会议记录", systemImage: "archivebox")
+                    Image(systemName: "archivebox")
+                }.frame(minWidth: 44, minHeight: 44)
+            }.accessibilityLabel("会议记录")
+            Button { tool = .settings } label: {
+                Image(systemName: "gearshape").frame(width: 44, height: 44)
+            }.accessibilityLabel("设置")
+        }
+        .font(.body.weight(.medium))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.leading, 18).padding(.trailing, 8).padding(.vertical, 6)
+        .disabled(model.phase != .idle)
+    }
+
     private var introduction: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Image(systemName: "waveform").font(.system(size: 46, weight: .medium)).foregroundStyle(accent)
-            Text("准备开会").font(.largeTitle.bold())
-            Text("仅使用获准音源。点击开始即确认有权收音，会议结束后默认不保存。")
+        VStack(alignment: .leading, spacing: 6) {
+            Text("实时会议助手").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("实时识别日语、翻译中文，并提供日语回答建议。")
                 .font(.subheadline).foregroundStyle(.secondary)
-            if let message = model.errorMessage { Text(message).foregroundStyle(.orange).font(.footnote) }
-            if model.phase == .preparing {
-                Button("取消启动") { model.cancelOpening() }.buttonStyle(.bordered)
-            } else {
-                Button(action: start) {
-                    Label("开始会议", systemImage: "play.fill")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 38)
-                }.buttonStyle(.borderedProminent).tint(brand).disabled(!model.canStart)
-            }
-            if model.meetingStartedAt != nil {
-                Button("返回上一场", action: back).disabled(model.busy)
-            }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func line(_ name: String, _ icon: String, _ value: String, _ item: MeetingTool) -> some View {
+    private var actions: some View {
+        VStack(spacing: 12) {
+            if let message = model.errorMessage {
+                Text(message).font(.footnote).foregroundStyle(.orange)
+            }
+            Label("仅使用已获授权的音源，会议默认不保存。", systemImage: "checkmark.shield")
+                .font(.footnote).foregroundStyle(.secondary)
+            if model.phase == .preparing {
+                Button("取消启动") { model.cancelOpening() }
+                    .buttonStyle(.bordered).controlSize(.large)
+            } else {
+                Button(action: start) {
+                    Label("开始会议", systemImage: "play.fill")
+                        .font(.title3.bold()).frame(maxWidth: .infinity, minHeight: 30)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .controlSize(.large).tint(brand).disabled(!model.canStart)
+                .accessibilityHint("点击开始即确认有权收音，启动时将复核音源。")
+            }
+            if model.meetingStartedAt != nil {
+                Button("返回上一场", action: back).frame(minHeight: 44).disabled(model.busy)
+            }
+        }.frame(maxWidth: .infinity)
+    }
+
+    private func line(_ name: String, _ icon: String, _ value: String, _ item: MeetingTool,
+                      ready: Bool = false) -> some View {
         Button { tool = item } label: {
-            HStack {
-                Label(name, systemImage: icon).foregroundStyle(accent)
-                Spacer()
-                Text(value).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }.frame(minHeight: 46).contentShape(Rectangle())
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(accent).frame(width: 24).accessibilityHidden(true)
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Text(name).font(.headline).layoutPriority(1)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    if ready {
+                        Label("已就绪", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
+                    } else {
+                        Text(value).font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }.padding(.vertical, 10).frame(minHeight: wide ? 48 : 58).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
     private var devices: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("音频输入").font(.subheadline).foregroundStyle(.secondary)
-            InputPicker(model: model)
+        VStack(alignment: .leading, spacing: wide ? 10 : 16) {
+            Text("音频输入").font(.headline).accessibilityAddTraits(.isHeader)
+            InputPicker(model: model, microphoneTitle: "手机麦克风").controlSize(.large)
             VStack(spacing: 0) {
                 line("音源", "cable.connector", source, .meter)
                 if model.kind == .external && model.selectedDevice == nil {
@@ -69,40 +116,50 @@ struct MeetingLobby: View {
                     }
                 }
                 Divider()
-                line("日语识别", "waveform", model.speechStatus.label, .resources)
+                line("日语识别", "waveform", model.speechStatus.label, .resources, ready: model.speechStatus.isReady)
                 Divider()
-                line("本地翻译", "globe", model.translationStatus.label, .resources)
+                line("本地翻译", "globe", model.translationStatus.label, .resources, ready: model.translationStatus.isReady)
                 Divider()
-                line("AI 增强", "sparkles", grants ? "本场已授权" : "本场未开启", .grants)
-            }.padding(.horizontal, 12).background(surface, in: RoundedRectangle(cornerRadius: 16))
+                line("AI 增强", "sparkles", grants ? "本场已授权" : "未开启", .grants)
+            }.padding(.horizontal, 12).background(surface, in: RoundedRectangle(cornerRadius: 18))
             if model.permissionStatus == .denied {
                 Button("打开系统设置，检查麦克风权限") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
             }
-            Text(model.kind == .external ? "断线即暂停，不自动切换手机麦克风。" : "麦克风可能收录周围谈话，请确认练习环境。")
+            Label(model.kind == .external ? "断线即暂停，不自动切换到手机麦克风。" : "麦克风可能收录周围谈话，请确认练习环境。",
+                  systemImage: "info.circle")
                 .font(.footnote).foregroundStyle(.secondary)
         }.disabled(model.phase != .idle)
     }
 
     var body: some View {
+        let columns = wide && !typeSize.isAccessibilitySize
+        let pinActions = !wide && !typeSize.isAccessibilitySize
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                MeetingLogo()
-                Spacer()
-                Button { tool = .archive } label: { Label("已保存的会议", systemImage: "archivebox") }
-                    .font(.subheadline).frame(minHeight: 44)
-                Button { tool = .settings } label: { Image(systemName: "gearshape").frame(width: 44, height: 44) }
-                    .accessibilityLabel("设置")
-            }.padding(.horizontal).disabled(model.phase != .idle)
+            header
             Divider()
             ScrollView {
-                let layout = wide ? AnyLayout(HStackLayout(spacing: 34)) : AnyLayout(VStackLayout(spacing: 30))
-                layout {
-                    introduction
-                    devices
-                }.padding(.horizontal, 22).padding(.vertical, wide ? 14 : 38)
-            }.background(canvas)
+                if columns {
+                    HStack(spacing: 32) {
+                        VStack(spacing: 24) { introduction; actions }
+                        devices
+                    }.padding(.horizontal, 22).padding(.vertical, 14)
+                } else {
+                    VStack(spacing: 36) {
+                        introduction
+                        devices
+                        if !pinActions { actions }
+                    }.padding(.horizontal, 18).padding(.vertical, 28)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if pinActions {
+                    actions.padding(.horizontal, 18).padding(.vertical, 12).background(canvas)
+                }
+            }
+            .background(canvas)
         }
         .onAppear { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
@@ -112,10 +169,11 @@ struct MeetingLobby: View {
 
 private struct InputPicker: View {
     @ObservedObject var model: MeetingModel
+    var microphoneTitle = "手机麦克风 · 练习"
     var body: some View {
         Picker("音频输入", selection: Binding(get: { model.kind }, set: { model.selectInput($0) })) {
             Text("外接音频").tag(InputKind.external)
-            Text("手机麦克风 · 练习").tag(InputKind.microphone)
+            Text(microphoneTitle).tag(InputKind.microphone)
         }.pickerStyle(.segmented).disabled(model.busy)
     }
 }

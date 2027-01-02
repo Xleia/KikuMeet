@@ -190,35 +190,87 @@ struct MeetingView: View {
     }
 
     private func header(_ wide: Bool) -> some View {
-        HStack(spacing: wide ? 13 : 4) {
-            if wide {
-                MeetingLogo()
-                Divider().frame(height: 23)
-            }
-            InputLevel(metrics: model.audio.metrics, running: model.phase == .running)
-            Text(model.kind == .external ? (wide ? "外接音频" : "外接") : "练习")
-                .font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                Text(clockText(model.elapsed)).monospacedDigit().font(.subheadline).lineLimit(1)
-            }
-            Button { tool = .grants } label: {
-                HStack(spacing: 3) {
-                    if live.captionsAllowed || live.speechAllowed {
-                        Image(systemName: "sparkles")
-                        Text(wide ? "AI 增强" : "AI")
-                    } else { Text("本地") }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if wide {
+                    statusRow(wide: true, compact: true)
+                    Divider().frame(height: 20)
+                } else {
+                    Text("实时会议").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 4)
                 }
-                    .font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 9)).frame(minWidth: 44, minHeight: 44)
-            }.accessibilityLabel("本场 AI 授权").disabled(model.phase != .running)
-            Spacer(minLength: 0)
-            MeetingControls(model: model)
-            if wide { Divider().frame(height: 23) }
-            Button { tool = .settings } label: { Image(systemName: "gearshape").frame(width: 44,height: 44) }
-                .accessibilityLabel("设置")
-        }.padding(.horizontal, wide ? 12 : 6).padding(.vertical, 3)
+                // Keep the confirmation alert attached to the same controls across rotation.
+                MeetingControls(model: model, style: wide ? .landscape : .portrait)
+            }
+            if !wide {
+                ViewThatFits(in: .horizontal) {
+                    statusRow(wide: false, compact: false)
+                    statusRow(wide: false, compact: true)
+                }
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, wide ? 12 : 8)
         .dynamicTypeSize(...DynamicTypeSize.large)
     }
+
+    private func statusRow(wide: Bool, compact: Bool) -> some View {
+        let running = model.phase == .running
+        let external = model.kind == .external
+        return HStack(spacing: wide ? 12 : 8) {
+            HStack(spacing: 5) {
+                InputLevel(metrics: model.audio.metrics, running: running, wide: wide)
+                if !wide {
+                    Text(running ? "收音中" : model.status)
+                        .foregroundStyle(running ? accent : Color.secondary)
+                }
+            }.fixedSize()
+            HStack(spacing: 4) {
+                Image(systemName: external ? "cable.connector" : "mic.fill")
+                if !compact { Text(external ? "外接音频" : "麦克风") }
+            }
+            .foregroundStyle(wide ? accent : Color.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(external ? "外接音频" : "手机麦克风")
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                Text(meetingClockText(model.elapsed)).monospacedDigit()
+            }.fixedSize()
+            Spacer(minLength: 0)
+            headerTools(wide: wide, compact: compact)
+        }
+        .font(.subheadline.weight(.medium))
+    }
+
+    private func headerTools(wide: Bool, compact: Bool) -> some View {
+        let authorized = live.captionsAllowed || live.speechAllowed
+        let tint = authorized ? accent : Color.secondary
+        return HStack(spacing: 4) {
+            Button { tool = .grants } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: authorized ? "checkmark.circle.fill" : "sparkles")
+                    Text(compact ? "AI" : "AI 增强")
+                    if !compact { Image(systemName: "chevron.down").font(.caption.bold()) }
+                }
+                .font(wide ? .body : .footnote.weight(.medium))
+                .foregroundStyle(tint)
+                .padding(.horizontal, compact ? 4 : 10).padding(.vertical, 5)
+                .overlay {
+                    if !wide { Capsule().strokeBorder(tint.opacity(0.5), lineWidth: 1) }
+                }
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("本场 AI 授权")
+            .accessibilityValue(authorized ? "本场已授权" : "未开启")
+            .disabled(model.phase != .running)
+            Button { tool = .settings } label: {
+                Image(systemName: "gearshape").font(.title3).frame(width: 44, height: 44)
+            }.accessibilityLabel("设置")
+        }
+    }
+}
+
+func meetingClockText(_ seconds: TimeInterval) -> String {
+    let time = clockText(seconds)
+    return time.hasPrefix("00:") ? String(time.dropFirst(3)) : time
 }
 
 struct MeetingLogo: View {
@@ -230,14 +282,22 @@ struct MeetingLogo: View {
 private struct InputLevel: View {
     let metrics: AudioMetrics
     let running: Bool
+    let wide: Bool
     var body: some View {
-        let heights: [Double] = [7, 15, 11, 19, 8]
         let level = running ? min(1.0, max(0.0,(metrics.rmsDB + 62) / 54)) : 0
-        HStack(spacing: 2) {
-            ForEach(0..<5, id: \.self) { i in
-                Capsule().frame(width: 2.5, height: CGFloat(3 + level * heights[i]))
+        Group {
+            if wide {
+                let heights: [Double] = [7, 15, 11, 19, 8]
+                HStack(spacing: 2) {
+                    ForEach(0..<5, id: \.self) { i in
+                        Capsule().frame(width: 2.5, height: CGFloat(3 + level * heights[i]))
+                    }
+                }.foregroundStyle(running ? accent : Color.secondary)
+            } else {
+                Circle().fill(running ? Color.green : Color.secondary)
+                    .frame(width: 9, height: 9).scaleEffect(CGFloat(0.85 + level * 0.35))
             }
-        }.foregroundStyle(accent).accessibilityElement(children: .ignore)
+        }.accessibilityElement(children: .ignore)
             .accessibilityLabel(running ? "音量 \(Int(metrics.rmsDB)) 分贝" : "收音已停止")
     }
 }

@@ -108,6 +108,15 @@ final class MeetingLifecycleTests: XCTestCase {
     }
 
     #if !SWIFT_PACKAGE
+    func testMeetingHeaderClockOnlyOmitsZeroHours() {
+        XCTAssertEqual(meetingClockText(0), "00:00")
+        XCTAssertEqual(meetingClockText(38), "00:38")
+        XCTAssertEqual(meetingClockText(3599.9), "59:59")
+        XCTAssertEqual(meetingClockText(3600), "01:00:00")
+        XCTAssertEqual(meetingClockText(3661), "01:01:01")
+        XCTAssertEqual(clockText(38), "00:00:38")
+    }
+
     private struct TestTranslation: TextTranslationService {
         func translate(_ text: String) async throws -> String { "译 " + text }
     }

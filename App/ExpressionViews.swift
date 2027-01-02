@@ -242,7 +242,7 @@ struct SpeakingPane: View {
                 } else if let item = live.page.result {
                     reading(item)
                 } else if !live.working && live.note == nil {
-                    Text(live.answering ? (live.speechAllowed ? "直接生成三个回答，或输入自己的想法。" : "请输入自己的想法，或点顶部「本地」开启发言与回答。") : "输入中文，生成日语表达。")
+                    Text(live.answering ? (live.speechAllowed ? "直接生成三个回答，或输入自己的想法。" : "请输入自己的想法，或点顶部 AI 开启发言与回答。") : "输入中文，生成日语表达。")
                         .font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
